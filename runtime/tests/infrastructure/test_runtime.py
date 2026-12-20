@@ -46,7 +46,7 @@ if agent == "task-classifier":
     elif "Docker Compose" in data["title"]:
         result.update(route="operation", summary="One-off operation")
         if data["title"] == "Docker Compose" and not data["answers"]:
-            result.update(route="needs_input", question="Which service?")
+            result.update(route="needs_input", question=dict(text="Which service?", options=["Proxy", "Backend"]))
     elif "/data/workflow/scripts/cleanup.py" in data["description"]:
         result.update(route="workflow", summary="Workflow cleanup")
     elif "every 2 hours" in data["description"]:
@@ -355,6 +355,9 @@ exit 1
         task = self.call("bd", "create", "--type", "task", "--title", "Automate", "--silent")
         question, = self.wait_for(lambda: json.loads(self.call("bd", "list", "--type", "question", "--json")))
         self.wait_for(lambda: not self.cli("runs", "--active"))
+        self.assertFalse(json.loads(self.call("bd", "children", task, "--json")))
+        self.assertEqual(["action:classify"], self.cli("explain", task)["task"]["labels"])
+        self.assertFalse(self.cli("explain", task)["ready"])
         db = sqlite3.connect(self.root / "runtime/state.sqlite")
         self.addCleanup(db.close)
 

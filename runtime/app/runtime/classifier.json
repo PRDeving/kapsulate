@@ -33,7 +33,6 @@
             }
           }
         },
-        {"type": "string", "pattern": "\\S"},
         {"type": "null"}
       ]
     }
@@ -41,7 +40,7 @@
   "allOf": [
     {
       "if": {"properties": {"route": {"const": "needs_input"}}},
-      "then": {"properties": {"question": {"type": ["object", "string"]}}},
+      "then": {"properties": {"question": {"type": "object"}}},
       "else": {"properties": {"question": {"type": "null"}}}
     },
     {

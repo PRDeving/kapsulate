@@ -215,7 +215,8 @@ def execute(folder, request):
             text += "\nPrepared workspace: " + json.dumps(info, ensure_ascii=False)
         contract = schema(file(root, request["output"]))
         for field in request.get("ask_fields", []):
-            if field in contract.get("properties", {}):
+            # The classifier has its own mandatory binary question contract.
+            if action["agent"] != CLASSIFIER and field in contract.get("properties", {}):
                 text += (
                     f"\nWhen asking the user a question in {field}, try to present a single "
                     "binary decision. If the contract allows it, return an object with text and options. "

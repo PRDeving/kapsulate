@@ -49,8 +49,10 @@ default and records its reason in Beads.
 - `split` keeps the original request open with `role:split-request` until
   all independent tickets close. Each child goes directly to its assigned
   route. One-time operations share one child with the original wording.
-- `needs_input` opens a blocking question. The classifier receives the
-  original request and clarifications when the question closes.
+- `needs_input` invokes `ask` with a blocking question and two options.
+  If the target is ambiguous, classification waits before dispatching any
+  part of the request. The classifier receives the original request and
+  clarifications when the question closes.
 
 For example, “Create a GitHub PR template and change the workflow to
 explain the problem, solution, implications and validation in every PR”
@@ -58,6 +60,11 @@ creates two initiatives. The project workflow delivers the template.
 The workflow specialist updates the local publishing rule and closes that
 initiative after activation. Both tickets carry the four criteria. The
 planner can still divide a single project deliverable into units.
+
+“Change the workflow” without further context prompts a choice between
+the Kapsulate workflow and a repository workflow. The node's publishing
+step controls how its agents write PR descriptions. A request to change
+a GitHub Actions workflow instead belongs to the project.
 
 “Review open PRs every two hours and leave comments” configures a local
 monitor. Delivering that feature as a GitHub Action uses the project workflow.

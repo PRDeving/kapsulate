@@ -307,7 +307,16 @@ agents:
         self.assertNotIn("down -v", child["description"])
         self.assertEqual(["action:operate", "role:operation"], split.call_args.kwargs["labels_by_key"][child["key"]])
 
-    def test_ask_contracts_accept_binary_decisions_and_open_questions(self):
+    def test_classifier_asks_for_a_binary_choice_before_any_routing(self):
+        hook = self.engine.config["hooks"]["classify"]
+        question = dict(text="Which workflow?", options=["Kapsulate", "GitHub Actions"])
+        result = dict(route="needs_input", summary="Ambiguous workflow", question=question, responsibilities=[])
+        checked = worker.check(worker.SYSTEM, hook["output"], result)
+        self.assertEqual({"when": {"route": "needs_input"}, "ask": {"from": "question"}}, outcome(hook, checked))
+        with self.assertRaises(worker.ValidationError):
+            worker.check(worker.SYSTEM, hook["output"], dict(result, question=question["text"]))
+
+    def test_ask_contracts_validate_binary_decisions_and_allow_text_outside_classification(self):
         examples = {
             "classify": dict(route="needs_input", responsibilities=[]),
             "operate": dict(status="needs_input", evidence=None),
@@ -321,8 +330,11 @@ agents:
             hook = self.engine.config["hooks"][name]
             root = worker.SYSTEM if hook.get("system") else self.template
             with self.subTest(hook=name):
-                for question in ("Which domain should I use?", dict(text="Continue?", options=["Yes", "No"]),
-                                 dict(text="Which branch should I use?", options=["main", "develop"])):
+                questions = [dict(text="Continue?", options=["Yes", "No"]),
+                             dict(text="Which branch should I use?", options=["main", "develop"])]
+                if name != "classify":
+                    questions.append("Which domain should I use?")
+                for question in questions:
                     checked = worker.check(root, hook["output"], dict(result, summary="Decision", question=question))
                     self.assertEqual("question", outcome(hook, checked)["ask"]["from"])
                 for options in ([], ["A"], ["A", "A"], ["A", " "], ["A", "B", "C"]):

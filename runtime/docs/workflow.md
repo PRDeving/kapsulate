@@ -418,8 +418,10 @@ buttons, let the schema for `ask.from` accept an object like either example.
 {"text": "Which format do you prefer?", "options": ["CSV", "JSON"]}
 ```
 
-Use distinct choices of at most 80 characters each. Use a string question
-for free-form data such as a domain name. Users can always type a response.
+Use distinct choices of at most 80 characters each. The system classifier
+requires two choices for every routing question. Other agents can use
+a string question for free-form data such as a domain name when their
+schema allows it. Users can always type a response.
 Buttons send the position and question version. The node checks that the
 question is open and unchanged, then records the literal choice as the
 close reason without running the ticket assistant.
