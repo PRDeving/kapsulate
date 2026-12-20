@@ -2,6 +2,11 @@ name: CI
 run-name: 'CI for PR #${{ github.event.pull_request.number }}'
 on:
   workflow_call:
+    outputs:
+      artifact_id:
+        value: ${{ jobs.image.outputs.artifact_id }}
+      sha256:
+        value: ${{ jobs.image.outputs.sha256 }}
   pull_request:
     types: [opened, synchronize, reopened]
 
@@ -22,7 +27,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: stable
-          cache: false
+          cache-dependency-path: go.sum
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -42,11 +47,12 @@ jobs:
       - run: python -m pip install PyYAML jsonschema -r runtime/app/telemetry-requirements.txt
       - run: make -C runtime test
 
-  integration:
-    needs: [kapsulate, runtime]
-    # The unprivileged --fs mount requires virtiofsd with UID/GID translation.
+  image:
     runs-on: ubuntu-26.04
-    timeout-minutes: 75
+    timeout-minutes: 45
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.build.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -54,7 +60,48 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: stable
-          cache: false
+          cache-dependency-path: go.sum
+      - name: Install image tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y acl qemu-system-x86 qemu-utils genisoimage
+      - uses: ./.github/actions/setup-kvm
+      - name: Build host binaries alongside the runtime image
+        id: build
+        shell: bash
+        run: |
+          make -C runtime release &
+          builder=$!
+          go test ./kapsulated/provider/qemu
+          make build
+          wait "$builder"
+          echo "sha256=$(cut -d' ' -f1 runtime/build/runtime-linux-amd64.qcow2.sha256)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        id: upload
+        with:
+          name: integration-${{ github.run_attempt }}
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            build/kapsulate
+            build/kapsulated
+            runtime/build/runtime-linux-amd64.qcow2
+            runtime/build/runtime-linux-amd64.qcow2.sha256
+
+  integration:
+    needs: image
+    # The unprivileged --fs mount requires virtiofsd with UID/GID translation.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ['1/3', '2/3', '3/3', power, shared]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -63,17 +110,24 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y acl qemu-system-x86 qemu-utils genisoimage virtiofsd
       - uses: ./.github/actions/setup-kvm
-      - run: ./install.sh --check --standalone
-      - name: Build both binaries and one runtime image
+      - uses: ./.github/actions/restore-runtime
+        with:
+          artifact-id: ${{ needs.image.outputs.artifact_id }}
+          sha256: ${{ needs.image.outputs.sha256 }}
+      - name: Restore executable permissions and check host prerequisites
         run: |
-          go test ./kapsulated/provider/qemu
-          make build
-          make -C runtime image
+          chmod +x build/kapsulate build/kapsulated
+          ./install.sh --check --standalone
       - name: Download image, boot empty node and run guest tests
+        if: contains(matrix.suite, '/')
+        env:
+          KAPSULATE_TEST_SHARD: ${{ matrix.suite }}
         run: tests/smoke-runtime
       - name: Verify idle shutdown and scheduled wake after daemon restart
+        if: matrix.suite == 'power'
         run: tests/smoke-power
       - name: Test shared folders and egress
+        if: matrix.suite == 'shared'
         env:
           KAPSULATE_TEST_IMAGE: ${{ github.workspace }}/runtime/build/runtime-linux-amd64.qcow2
           KAPSULATE_TEST_EGRESS: '1'
@@ -81,7 +135,7 @@ jobs:
 
   ci-passed:
     if: always()
-    needs: [kapsulate, runtime, integration]
+    needs: [kapsulate, runtime, image, integration]
     runs-on: ubuntu-24.04
     permissions: {}
     steps:

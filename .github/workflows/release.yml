@@ -36,6 +36,13 @@ jobs:
       sha: ${{ steps.version.outputs.sha }}
       runtime: ${{ steps.version.outputs.runtime }}
     steps:
+      - name: Require the image tested by this manual run
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          ARTIFACT_ID: ${{ needs.manual-ci.outputs.artifact_id }}
+          SHA256: ${{ needs.manual-ci.outputs.sha256 }}
+        run: |
+          [[ $ARTIFACT_ID =~ ^[0-9]+$ && $SHA256 =~ ^[0-9a-f]{64}$ ]]
       - name: Require successful CI for this PR and its final revision
         if: github.event_name == 'pull_request'
         env:
@@ -63,7 +70,7 @@ jobs:
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   runtime:
-    needs: verify-ci
+    needs: [manual-ci, verify-ci]
     if: "!cancelled() && needs.verify-ci.result == 'success'"
     permissions:
       contents: write
@@ -71,6 +78,8 @@ jobs:
     with:
       version: ${{ needs.verify-ci.outputs.runtime }}
       sha: ${{ needs.verify-ci.outputs.sha }}
+      artifact_id: ${{ needs.manual-ci.outputs.artifact_id }}
+      sha256: ${{ needs.manual-ci.outputs.sha256 }}
 
   publish:
     needs: [verify-ci, runtime]
@@ -93,7 +102,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: stable
-          cache: false
+          cache-dependency-path: go.sum
       - name: Build Linux amd64 binaries from the verified commit
         env:
           AGENT_PUBLIC_KEY: ${{ vars.AGENT_PUBLIC_KEY }}

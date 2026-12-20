@@ -158,12 +158,14 @@ for phase in accepted started completed; do
 done
 wait_sample
 if [[ -n ${KAPSULATE_TEST_CHECKS:-} ]]; then
+    shard=${KAPSULATE_TEST_SHARD:-1/1}
+    [[ $shard =~ ^[0-9]+/[0-9]+$ ]] || exit 2
     archive=$(tar -C "$KAPSULATE_TEST_CHECKS" --exclude=__pycache__ -czf - tests/infrastructure | base64 -w0)
     guest_script '
         cd "$(mktemp -d)"
         echo '"$archive"' | base64 -d | tar -xzf -
         ln -s /opt/kapsulate/{app,monitors,workflows} .
-        env -i HOME="$HOME" USER=kapsulate SHELL=/bin/bash PATH="$PATH" python3 -m unittest discover -s tests/infrastructure -v'
+        env -i HOME="$HOME" USER=kapsulate SHELL=/bin/bash PATH="$PATH" python3 -m tests.infrastructure.run '"$shard"
 fi
 # Keep the VM alive without the host, then restart its publisher with a backlog.
 # Schedule the offline work before disconnecting. No new ssh grant
