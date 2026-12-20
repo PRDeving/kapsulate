@@ -5,7 +5,7 @@ cli:
 	CGO_ENABLED=0 go build -trimpath -o build/kapsulate ./kapsulate-cli
 
 daemon:
-	CGO_ENABLED=0 go build -trimpath -ldflags "-X main.agentOrigin=$(AGENT_ORIGIN) -X main.agentPublicKey=$(AGENT_PUBLIC_KEY)" -o build/kapsulated ./kapsulated
+	CGO_ENABLED=0 go build -trimpath -ldflags "-X main.agentPublicKey=$(AGENT_PUBLIC_KEY)" -o build/kapsulated ./kapsulated
 
 install: build
 	./install.sh --local build/kapsulate $(INSTALL_FLAGS)

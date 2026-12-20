@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,9 +20,9 @@ import (
 	files "github.com/PRDeving/kapsulate/pkg/state"
 )
 
-// Release configuration is compiled into the daemon. A local installation
+// The release pins the agent signing key. A local installation
 // never downloads or starts an extension without explicit registration.
-var agentOrigin, agentPublicKey string
+var agentPublicKey string
 
 func verifyAgent(binary, signature []byte) error {
 	key, err := base64.StdEncoding.DecodeString(agentPublicKey)
@@ -34,34 +32,17 @@ func verifyAgent(binary, signature []byte) error {
 	return nil
 }
 
-func (h *host) agent(ctx context.Context, install bool, args ...string) (*exec.Cmd, error) {
+func (h *host) agent(ctx context.Context, panel string, args ...string) (*exec.Cmd, error) {
 	path := h.grantPath("kapsulate-agent")
 	binary, err := os.ReadFile(path)
 	sig, signErr := os.ReadFile(path + ".sig")
-	if install && (err != nil || signErr != nil || verifyAgent(binary, sig) != nil) {
-		origin, err := url.Parse(agentOrigin)
-		if err != nil || origin.Scheme != "https" || origin.Hostname() == "" || origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" || agentPublicKey == "" {
-			return nil, errors.New("agent distribution is not configured in this build")
+	if panel != "" && (err != nil || signErr != nil || verifyAgent(binary, sig) != nil) {
+		origin := panel
+		if manifestURL == "local" && testDownloadOrigin != "" {
+			origin = testDownloadOrigin
 		}
-		client := http.Client{Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		get := func(suffix string, max int64) ([]byte, error) {
-			req, err := http.NewRequestWithContext(ctx, "GET", agentOrigin+"/downloads/kapsulate-agent-linux-amd64"+suffix, nil)
-			if err != nil {
-				return nil, err
-			}
-			res, err := client.Do(req)
-			if err != nil {
-				return nil, err
-			}
-			defer res.Body.Close()
-			if res.StatusCode != 200 {
-				return nil, fmt.Errorf("agent download: %s", res.Status)
-			}
-			data, err := io.ReadAll(io.LimitReader(res.Body, max+1))
-			if int64(len(data)) > max {
-				return nil, errors.New("agent download too large")
-			}
-			return data, err
+			return download(ctx, origin+"/downloads/kapsulate-agent-linux-amd64"+suffix, max)
 		}
 		binary, err = get("", 64<<20)
 		if err != nil {
@@ -86,6 +67,9 @@ func (h *host) agent(ctx context.Context, install bool, args ...string) (*exec.C
 	}
 	if !files.Regular(path) || verifyAgent(binary, sig) != nil {
 		return nil, errors.New("missing or unverified agent")
+	}
+	if panel != "" {
+		args = append(args, panel)
 	}
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Dir = h.root
@@ -116,7 +100,14 @@ func (h *host) pair(ctx context.Context, op local.Operation, out io.Writer, send
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
 	defer cancel()
-	cmd, err := h.agent(ctx, true, "register", op.Name)
+	if agentPublicKey == "" {
+		return errors.New("agent distribution is not configured in this build")
+	}
+	panel, err := h.dashboard(ctx)
+	if err != nil {
+		return fmt.Errorf("dashboard discovery: %w", err)
+	}
+	cmd, err := h.agent(ctx, panel, "register", op.Name)
 	if err != nil {
 		return err
 	}
@@ -157,7 +148,7 @@ func (h *host) pair(ctx context.Context, op local.Operation, out io.Writer, send
 }
 
 func (h *host) removeAgentLink(ctx context.Context, id string) error {
-	cmd, err := h.agent(ctx, false, "unregister", id)
+	cmd, err := h.agent(ctx, "", "unregister", id)
 	if err != nil {
 		return err
 	}
@@ -192,7 +183,7 @@ func (h *host) serveAgent(ctx context.Context, id string) error {
 	path := filepath.Join(dir, "local.sock")
 	child, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd, err := h.agent(child, false, "serve", id, path)
+	cmd, err := h.agent(child, "", "serve", id, path)
 	if err != nil {
 		return err
 	}

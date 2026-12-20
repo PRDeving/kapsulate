@@ -10,7 +10,7 @@ The archive contains Go's license, patent grant and compiler version in
 `licenses/go/`. Subdirectories named for the linked modules and versions
 contain their license files and accompanying notices. These cover bbolt,
 OTLP, gRPC, gRPC-Gateway, the Go network, system and text packages, Google
-API and RPC bindings, and Protocol Buffers. See [go.mod](go.mod) for the
+API and RPC bindings, YAML v3 and Protocol Buffers. See [go.mod](go.mod) for the
 module pins. Run `make release` to collect the notices from the build inputs.
 
 ## Node tools

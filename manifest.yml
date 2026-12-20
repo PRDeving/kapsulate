@@ -1,6 +1,4 @@
 version: 1
-revision: 1
-environment: local
+revision: 2
 cloud:
-  enabled: true
   url: http://127.0.0.1:8787

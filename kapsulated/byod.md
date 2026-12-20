@@ -1,10 +1,13 @@
 # Link a host to Kapsulate Cloud
 
-The [development manifest](../manifest.yml) targets a dashboard running
-on the same machine. Its detached Ed25519 [signature](../manifest.yml.sig)
-covers the exact file bytes, including the final newline. Only development
-agents configured for local pairing use this file. Release binaries do not
-contact a local dashboard.
+The [public manifest](../manifest.yml) selects the dashboard origin. The
+current URL points to a dashboard on the same machine. On registration,
+a configured daemon fetches the manifest and its detached Ed25519
+[signature](../manifest.yml.sig) from this repository's main branch.
+It verifies the exact bytes with a pinned public key before contacting the
+dashboard and rejects older or conflicting revisions. Only literal loopback
+addresses may use HTTP. The agent binary has a separate signing key.
+Local use and existing connections do not require GitHub discovery.
 
 Local operation requires no account. A build configured for Cloud can
 download a separate proprietary Linux agent when you run

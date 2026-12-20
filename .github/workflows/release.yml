@@ -96,7 +96,6 @@ jobs:
           cache: false
       - name: Build Linux amd64 binaries from the verified commit
         env:
-          AGENT_ORIGIN: ${{ vars.AGENT_ORIGIN }}
           AGENT_PUBLIC_KEY: ${{ vars.AGENT_PUBLIC_KEY }}
         run: |
           test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
