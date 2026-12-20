@@ -18,7 +18,15 @@ download a separate proprietary Linux agent when you run
 kapsulate host register --name my-pc
 ```
 
-Read the access notice and type `yes`. Check the code in the terminal and
+Read the access notice and type `yes`. If there is no verified cached agent,
+the daemon queries [Kapsulate releases](https://github.com/PRDeving/kapsulate/releases)
+for the newest stable `agent-v1.0.N` release. It downloads the Linux amd64
+binary and its Ed25519 signature from that tag and verifies them before
+installation. The signed dashboard URL is used for pairing only. If GitHub
+is unavailable or verification fails, registration stops. An already linked
+host uses its verified local copy on restart.
+
+Check the code in the terminal and
 browser before approving. Use `--no-browser` over SSH and open the printed
 link yourself. The link applies to **all current and future nodes**.
 Use `kapsulate host status` to check registration.

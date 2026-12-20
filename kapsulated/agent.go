@@ -37,20 +37,9 @@ func (h *host) agent(ctx context.Context, panel string, args ...string) (*exec.C
 	binary, err := os.ReadFile(path)
 	sig, signErr := os.ReadFile(path + ".sig")
 	if panel != "" && (err != nil || signErr != nil || verifyAgent(binary, sig) != nil) {
-		origin := panel
-		if manifestURL == "local" && testDownloadOrigin != "" {
-			origin = testDownloadOrigin
-		}
-		get := func(suffix string, max int64) ([]byte, error) {
-			return download(ctx, origin+"/downloads/kapsulate-agent-linux-amd64"+suffix, max)
-		}
-		binary, err = get("", 64<<20)
+		binary, sig, err = downloadAgent(ctx)
 		if err != nil {
-			return nil, err
-		}
-		sig, err = get(".sig", ed25519.SignatureSize)
-		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("download agent: %w", err)
 		}
 		if err = verifyAgent(binary, sig); err != nil {
 			return nil, err
