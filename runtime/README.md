@@ -140,7 +140,15 @@ An IPv6 wildcard may have IPv4 disabled. See [service discovery](docs/runtime.md
 
 [Kapsulate release](../.github/workflows/release.yml) calls [Runtime image](../.github/workflows/runtime.yml)
 for the version pinned in the [QEMU provider](../kapsulated/provider/qemu/image.go).
-If missing, the action builds from the host commit on KVM and publishes
+For a missing version, a manual release on `main` publishes the exact image
+tested by [CI](../.github/workflows/checks.yml) in that run. CI builds once,
+then runs three guest test shards, power checks and shared-folder checks on
+separate KVM runners. Each runner and the publisher verify the image against
+the builder's SHA-256. The artifact expires after one day. Rerun all jobs if
+it has expired.
+
+After a PR merge, a missing image is built and tested from the merge commit.
+Both release paths publish
 `runtime-linux-amd64.qcow2` and `runtime-linux-amd64.qcow2.sha256` without
 moving `latest`. Existing releases are reused. The workflow compares the
 manifest with GitHub's asset digest. Draft, prerelease and incomplete images
@@ -150,7 +158,8 @@ To reproduce the checks locally run `make -C runtime test release`,
 `make build` and `tests/smoke-runtime`. A disposable VM tests loopback download,
 boot, SSH, Compose and [infrastructure](tests/infrastructure) using Herdr,
 Beads, simulated models and local Git repositories. The script destroys it
-afterward.
+afterward. The default runs all guest tests. Use
+`KAPSULATE_TEST_SHARD=1/3 tests/smoke-runtime` to reproduce the first shard.
 
 Use a branch dispatch of **Runtime image** to test a build. A standalone
 `runtime-v*` tag triggers a draft. For an update, bump `runtimeVersion`

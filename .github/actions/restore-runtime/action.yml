@@ -1,0 +1,26 @@
+name: Restore the CI runtime
+description: Download the build from this run and verify the image against the builder's digest
+inputs:
+  artifact-id:
+    description: Immutable artifact ID from the image job
+    required: true
+  sha256:
+    description: SHA-256 of the unarchived QCOW2
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v8
+      with:
+        artifact-ids: ${{ inputs.artifact-id }}
+        path: ${{ github.workspace }}
+    - name: Check image and manifest
+      shell: bash
+      working-directory: runtime/build
+      env:
+        EXPECTED: ${{ inputs.sha256 }}
+      run: |
+        file=runtime-linux-amd64.qcow2
+        [[ $EXPECTED =~ ^[0-9a-f]{64}$ ]]
+        printf '%s  %s\n' "$EXPECTED" "$file" | cmp - "$file.sha256"
+        sha256sum --check "$file.sha256"

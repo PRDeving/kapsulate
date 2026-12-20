@@ -11,6 +11,12 @@ on:
       sha:
         type: string
         required: true
+      artifact_id:
+        type: string
+        default: ''
+      sha256:
+        type: string
+        default: ''
     outputs:
       verified:
         value: ${{ jobs.verify.outputs.version }}
@@ -54,25 +60,37 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/restore-runtime
+        if: inputs.artifact_id != ''
+        with:
+          artifact-id: ${{ inputs.artifact_id }}
+          sha256: ${{ inputs.sha256 }}
+      - uses: actions/setup-go@v6
+        if: inputs.artifact_id == ''
         with:
           go-version: stable
-          cache: false
-      - uses: actions/setup-python@v5
+          cache-dependency-path: go.sum
+      - uses: actions/setup-python@v6
+        if: inputs.artifact_id == ''
         with:
           python-version: '3.12'
       - run: python3 -m pip install PyYAML jsonschema -r runtime/app/telemetry-requirements.txt
+        if: inputs.artifact_id == ''
       - name: Install QEMU and image tools
+        if: inputs.artifact_id == ''
         run: |
           sudo apt-get update
           sudo apt-get install -y acl qemu-system-x86 qemu-utils genisoimage
       - uses: ./.github/actions/setup-kvm
+        if: inputs.artifact_id == ''
       - run: make -C runtime test release
+        if: inputs.artifact_id == ''
       - name: Verify the image with the host CLI
+        if: inputs.artifact_id == ''
         run: |
           make build
           tests/smoke-runtime
