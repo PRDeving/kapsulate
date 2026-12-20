@@ -31,21 +31,21 @@ kapsulate node send UUID "Review the tests in this project"
 
 ## Agent skill
 
-Use the [Kapsulate skill](skills/kapsulate/SKILL.md) with an agent on the
-host to inspect nodes, delegate work, follow tickets and diagnose runs.
-The Bash helpers require jq and the installed CLI. For a checkout build,
-set `KAPSULATE_BIN` to the absolute path of `build/kapsulate`.
+The installer sets up the [Kapsulate skill](skills/kapsulate/SKILL.md) for
+agents using `~/.agents/skills/kapsulate` and for Claude Code using
+`~/.claude/skills/kapsulate`. It includes Bash helpers to inspect nodes,
+delegate work, follow tickets and diagnose runs. They require jq.
 
-To make the skill available to Codex for your user, run these commands
-from the repository root. The link follows updates to this checkout.
+Use `--skills=agents` or `--skills=claude` for one destination. To skip both
+and leave any existing skills in place, run
 
 ```bash
-mkdir -p "$HOME/.agents/skills"
-ln -sT "$PWD/skills/kapsulate" "$HOME/.agents/skills/kapsulate"
+wget -qO- https://github.com/PRDeving/kapsulate/releases/latest/download/install.sh | bash -s -- --no-skills
 ```
 
-For Claude Code use `$HOME/.claude/skills` as the destination directory
-instead. Keep the whole skill directory together if copying it.
+To install the bundled skill later, run `kapsulate skills install`.
+[Installation options](kapsulate-cli/README.md#agent-skills) cover updates
+and local customizations.
 
 ## Components
 

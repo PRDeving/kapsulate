@@ -44,6 +44,44 @@ Run `export PATH="$HOME/.local/bin:$PATH"` if needed. To change the destination,
 export an absolute `KAPSULATE_INSTALL_DIR` before installation. By default
 the installer creates, enables and starts the `kapsulate-host.service` user unit.
 
+### Agent skills
+
+By default the installer places the Kapsulate skill in both user directories.
+The CLI binary contains the complete skill, so local and downloaded installs
+use matching revisions without a separate download. The installer checks
+for jq when skills are enabled and includes it in APT setup when needed.
+`--check` performs preflight checks without writing any skills.
+
+| Installer option | Destination |
+| --- | --- |
+| `--skills=both` (default) | Both directories below |
+| `--skills=agents` | `~/.agents/skills/kapsulate` |
+| `--skills=claude` | `~/.claude/skills/kapsulate` |
+| `--no-skills` | Skip both and leave existing copies untouched |
+
+For example, to install only the Claude Code skill alongside the host, run
+
+```bash
+wget -qO- https://github.com/PRDeving/kapsulate/releases/latest/download/install.sh | bash -s -- --skills=claude
+```
+
+Combine the option with `--standalone` or `--local` as needed. From a
+checkout, use `make install INSTALL_FLAGS="--standalone --no-skills"` to
+skip both skills without systemd.
+
+Run `kapsulate skills install` to install or refresh both copies separately,
+or add `agents` or `claude` for one destination. This uses the installed
+CLI without starting the daemon or installing packages. Ensure jq is
+available before running the skill helpers. For a checkout build set
+`KAPSULATE_BIN` to the absolute path of `build/kapsulate`.
+
+Updates replace only unmodified, installer-managed copies. Existing symlinks,
+custom directories and locally edited copies are skipped with a warning.
+Move a custom copy aside before installing a managed copy in its place.
+The two destinations are independent. Uninstalling the host service leaves
+the skills in place. If writing the skill fails after host setup, the
+host stays installed. Fix the destination and retry the skill command.
+
 ### Without systemd
 
 Replace `| bash` with `| bash -s -- --standalone`. The daemon runs in the
@@ -62,16 +100,17 @@ optional `--standalone`. The installer expects `kapsulated` beside the CLI.
 Use `make cli` to compile only the client.
 
 Check `kapsulate host status`. Reinstalling at the same path in the same mode
-updates both binaries and restarts the daemon. On failure the installer restores
-previous files. Run `kapsulate host uninstall` before changing service path or mode.
+updates both binaries and restarts the daemon. If daemon setup fails, the
+installer restores the previous binaries. Run `kapsulate host uninstall`
+before changing service path or mode.
 
 ## Distribution
 
 The [release workflow](../.github/workflows/release.yml) runs after merging
 a PR into `main` that changes production Go code under `kapsulate-cli/`,
-`kapsulated/`, `pkg/` or `internal/`, or changes `go.mod`, `go.sum`, the root
-Makefile or `install.sh`. Documentation and `*_test.go` changes alone do
-not trigger publication. The workflow checks [CI](../.github/workflows/checks.yml)
+`kapsulated/`, `pkg/` or `internal/`, the embedded files under `skills/`,
+`go.mod`, `go.sum`, the root Makefile or `install.sh`. Documentation outside
+the skill and `*_test.go` changes alone do not trigger publication. The workflow checks [CI](../.github/workflows/checks.yml)
 for the final PR commit. Dispatching **Kapsulate release** on `main` runs
 the full checks on that revision.
 

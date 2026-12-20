@@ -23,10 +23,17 @@ export PATH="$HOME/.local/bin:$PATH"
 
 Add `--standalone` to both Bash invocations if needed. Stop on errors.
 Check KVM permissions, QEMU, VirtioFS, SSH and user namespaces on preflight
-failure. The installer requires readable release assets. In a source checkout
-use `./install.sh --check` and `make install` or build with `make build`.
-A build alone does not install a service. jq is a separate host prerequisite
-for these helpers.
+failure. The installer requires readable release assets. By default it
+installs the bundled skill in both `~/.agents/skills` and `~/.claude/skills`
+and checks for jq. Use `--skills=agents`, `--skills=claude` or `--no-skills`
+to narrow the scope. Apply the same option to the preflight check.
+For a skill-only refresh, run `kapsulate skills install [agents|claude|both]`
+with the intended target. This leaves custom copies and symlinks untouched.
+
+In a source checkout use `./install.sh --check` and `make install`
+or build with `make build`.
+A build alone does not install a service. The helpers require jq even
+when installed separately.
 
 ## Service
 

@@ -5,16 +5,37 @@ install_kapsulate() (
     fail() { printf '%s\n' "$*" >&2; exit 1; }
     source_file=
     check_only=false
+    skills=both
     mode=()
     while (($#)); do
         case "$1" in
             --local) source_file=${2:?Missing local executable}; shift 2 ;;
             --check) check_only=true; shift ;;
             --standalone) mode=(--standalone); shift ;;
-            --help|-h) echo 'Usage: bash install.sh [--check] [--standalone] [--local PATH/kapsulate] (place kapsulated in the same directory)'; exit 0 ;;
+            --no-skills) skills=none; shift ;;
+            --skills=*) skills=${1#*=}; shift ;;
+            --skills)
+                skills=both
+                shift
+                if (( $# )) && [[ $1 != -* ]]; then skills=$1; shift; fi
+                ;;
+            --help|-h)
+                cat <<'HELP'
+Usage: bash install.sh [--check] [--standalone] [--local PATH/kapsulate] [--skills=TARGET | --no-skills]
+Place kapsulated beside a local CLI binary.
+  --skills=both     Install the Kapsulate skill for both targets (default).
+  --skills=agents   Install only in ~/.agents/skills/kapsulate.
+  --skills=claude   Install only in ~/.claude/skills/kapsulate.
+  --no-skills       Skip skill installation and leave existing copies untouched.
+HELP
+                exit 0 ;;
             *) fail "Unknown option $1" ;;
         esac
     done
+    case "$skills" in
+        both|agents|claude|none) ;;
+        *) fail 'Invalid --skills target. Use both, agents, claude or none.' ;;
+    esac
     [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || fail 'Kapsulate requires Linux x86-64.'
     (( EUID != 0 )) || fail 'Run install.sh as a regular user. Only package installation uses sudo.'
     # Match the provider's search order, including distributions that keep
@@ -39,6 +60,9 @@ install_kapsulate() (
         fi
         command -v cmp >/dev/null || missing+=(diffutils)
         command -v flock >/dev/null || missing+=(util-linux)
+        if [[ $skills != none ]]; then
+            command -v jq >/dev/null || missing+=(jq)
+        fi
         if ! command -v sha256sum >/dev/null || ! command -v timeout >/dev/null; then
             missing+=(coreutils)
         fi
@@ -148,6 +172,10 @@ install_kapsulate() (
     "$dir/kapsulated" install "${mode[@]}" 9<&- </dev/null || fail 'Could not install Kapsulate.'
     replacing=false
     printf 'Installed kapsulate and kapsulated in %s\n' "$dir"
+    if [[ $skills != none ]]; then
+        "$dir/kapsulate" skills install "$skills" 9<&- </dev/null ||
+            fail 'The host is installed, but skill installation failed. Retry with kapsulate skills install.'
+    fi
     if [[ :$PATH: != *:"$dir":* ]]; then
         printf 'To use them in this terminal, run export PATH=%q:$PATH\n' "$dir"
     fi

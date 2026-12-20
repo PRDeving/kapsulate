@@ -3,6 +3,7 @@
 set -euo pipefail
 src=$(realpath "${1:-build/kapsulate}")
 installer=$(realpath "$(dirname "$0")/../install.sh")
+skill=$(dirname "$installer")/skills/kapsulate
 fixture=$(mktemp -d)
 export HOME="$fixture" KAPSULATE_HOME="$fixture/state"
 export KAPSULATE_INSTALL_DIR="$HOME/.local/bin" XDG_CONFIG_HOME="$HOME/.config"
@@ -18,6 +19,7 @@ trap cleanup EXIT
 tools="$fixture/tools"
 mkdir "$tools"
 export PATH="$tools:$PATH"
+command -v jq >/dev/null || ln -s /bin/true "$tools/jq"
 for name in apt-get qemu-img genisoimage ssh ssh-keygen; do
     ln -s /bin/true "$tools/$name"
 done
@@ -39,11 +41,20 @@ SCRIPT
 chmod +x "$tools"/{sudo,qemu-system-x86_64,virtiofsd}
 "$installer" --check --standalone
 test ! -e "$KAPSULATE_INSTALL_DIR"
+test ! -e "$HOME/.agents"
+test ! -e "$HOME/.claude"
+if "$installer" --skills=unknown --standalone; then exit 1; fi
 test ! -e "$HOME/apt-log"
 # Remove qemu-img even when installed on the actual build machine.
 for tool in bash uname timeout sha256sum cmp flock; do
     ln -s "$(command -v "$tool")" "$tools/$tool"
 done
+if [[ ! -e $tools/jq ]]; then
+    PATH="$tools" "$installer" --local "$src" --standalone --check --no-skills
+    if PATH="$tools" "$installer" --local "$src" --standalone --check 2>error; then exit 1; fi
+    grep -F 'Missing host dependencies: jq' error
+    ln -s "$(command -v jq)" "$tools/jq"
+fi
 unlink "$tools/qemu-img"
 if PATH="$tools" "$installer" --local "$src" --standalone --check; then exit 1; fi
 test ! -e "$HOME/apt-log"
@@ -69,6 +80,19 @@ wget() {
 export -f wget
 export KAPSULATE_RELEASE_URL=https://example.invalid/release
 bash -s -- --standalone < "$installer"
+check_skill() (
+    local dest=$1 file
+    cd "$skill"
+    for file in SKILL.md agents/openai.yaml references/*.md scripts/*; do
+        cmp "$skill/$file" "$dest/$file"
+    done
+    test -x "$dest/scripts/tasks.sh"
+    test -f "$dest/.kapsulate.sha256"
+)
+agents=$HOME/.agents/skills/kapsulate
+claude=$HOME/.claude/skills/kapsulate
+check_skill "$agents"
+check_skill "$claude"
 check_pair() {
     test ! -L "$cli"
     test ! -L "${cli}d"
@@ -133,7 +157,26 @@ cp candidate/kapsulate candidate/kapsulated
 if "$installer" --local candidate/kapsulate --standalone; then exit 1; fi
 check_pair
 # Local update and failed mode switch.
+for target in agents claude none; do
+    dest="$fixture/home for $target"
+    flags=(--skills="$target")
+    if [[ $target == none ]]; then flags=(--no-skills); fi
+    HOME="$dest" "$installer" --local "$src" --standalone "${flags[@]}"
+    for tool in agents claude; do
+        if [[ $target == "$tool" ]]; then
+            check_skill "$dest/.$tool/skills/kapsulate"
+        else
+            test ! -e "$dest/.$tool"
+        fi
+    done
+done
+echo 'Local changes' >> "$agents/SKILL.md"
+"$installer" --local "$src" --standalone --no-skills
+grep -Fx 'Local changes' "$agents/SKILL.md"
+check_skill "$claude"
 "$installer" --local "$src" --standalone
+grep -Fx 'Local changes' "$agents/SKILL.md"
+check_skill "$claude"
 if "$installer" --local "$src"; then exit 1; fi
 check_pair
 if "$cli" host install 2>/dev/null; then exit 1; fi

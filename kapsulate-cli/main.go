@@ -14,11 +14,13 @@ import (
 
 	"github.com/PRDeving/kapsulate/internal/local"
 	"github.com/PRDeving/kapsulate/pkg/hostspec"
+	"github.com/PRDeving/kapsulate/skills"
 )
 
 const usage = `kapsulate host start | stop | status | uninstall
 kapsulate host register [--accept-agent] [--name NAME] [--no-browser]
 kapsulate host unregister
+kapsulate skills install [both|agents|claude]
 kapsulate node create [--name NAME] [--fs PATH] [--internet on|off] [--cpu N] [--ram SIZE] [--storage SIZE] [--image QCOW2]
 kapsulate node destroy PATH|UUID
 kapsulate node ssh PATH|UUID
@@ -63,12 +65,22 @@ func run(args []string) error {
 		return errors.New(usage)
 	}
 	group, action, rest := args[0], args[1], args[2:]
-	if group != "host" && group != "node" {
+	if group != "host" && group != "node" && group != "skills" {
 		return errors.New(usage)
 	}
 	if action == "--help" || action == "-h" || (len(rest) == 1 && (rest[0] == "--help" || rest[0] == "-h")) {
 		fmt.Println(usage)
 		return nil
+	}
+	if group == "skills" {
+		if action != "install" || len(rest) > 1 {
+			return errors.New("usage: kapsulate skills install [both|agents|claude]")
+		}
+		target := "both"
+		if len(rest) == 1 {
+			target = rest[0]
+		}
+		return skills.Install(target)
 	}
 	if group == "node" {
 		op, err := parseNode(action, rest)
