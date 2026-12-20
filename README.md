@@ -10,6 +10,7 @@
 <p align="center">
   <a href="#quickstart">Quickstart</a> ·
   <a href="#customize-your-runtime">Customize</a> ·
+  <a href="docs/security.md">Security</a> ·
   <a href="#documentation">Docs</a> ·
   <a href="https://github.com/PRDeving/kapsulate/releases">Releases</a>
 </p>
@@ -46,6 +47,10 @@ Edit a node's YAML files or [send a configuration prompt](runtime/docs/runtime.m
 
 Run as a regular user on **Linux x86-64** with [KVM access](kapsulate-cli/README.md#prepare-the-host),
 Bash and wget. No Kapsulate Cloud account required.
+
+New nodes have a private disk and outbound Internet access. Agents share
+credentials inside the VM. [Review permissions](docs/security.md) before
+sharing a host folder, adding credentials or linking Cloud.
 
 ```bash
 wget -qO- https://github.com/PRDeving/kapsulate/releases/latest/download/install.sh | bash

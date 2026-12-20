@@ -1,5 +1,8 @@
 # Security policy
 
+See the [security model and permissions](docs/security.md) for node isolation,
+agent access, data flows and how to revoke access.
+
 ## Reporting a vulnerability
 
 Use [Report a vulnerability](https://github.com/PRDeving/kapsulate/security/advisories/new)
