@@ -1,0 +1,89 @@
+name: Publish signed dashboard manifest
+on:
+  push:
+    branches: [main]
+    paths: [manifest.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-dashboard-manifest
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+      - run: go test -count=1 ./kapsulated -run 'TestManifestSource|TestDashboardDiscovery'
+
+  publish:
+    needs: validate
+    runs-on: ubuntu-24.04
+    environment: manifest-signing
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: Prepare the validated source and a new revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          git diff --exit-code FETCH_HEAD HEAD -- manifest.yml
+          git show HEAD:manifest.yml > "$RUNNER_TEMP/source.yml"
+          revision=$(date +%s)
+          if git ls-remote --exit-code --heads origin signed-manifest > /dev/null; then
+            git fetch origin signed-manifest
+            previous=$(git show FETCH_HEAD:manifest.yml | sed -n '1s/^revision: //p')
+            [[ $previous =~ ^[1-9][0-9]{0,17}$ ]]
+            if (( previous >= revision )); then revision=$((previous + 1)); fi
+            git rev-parse FETCH_HEAD > "$RUNNER_TEMP/parent"
+          fi
+          mkdir "$RUNNER_TEMP/publication"
+          cd "$RUNNER_TEMP/publication"
+          { printf 'revision: %s\n' "$revision"; cat "$RUNNER_TEMP/source.yml"; } > manifest.yml
+      - name: Sign and verify against the daemon's pinned Ed25519 key
+        shell: bash
+        env:
+          MANIFEST_SIGNING_KEY: ${{ secrets.MANIFEST_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$MANIFEST_SIGNING_KEY" > "$key"
+          unset MANIFEST_SIGNING_KEY
+          openssl pkey -in "$key" -pubout -outform DER -out "$RUNNER_TEMP/public.der"
+          pinned=$(git show "$GITHUB_SHA:kapsulated/manifest.go" | sed -n 's/^var manifestKey = "\(.*\)"$/\1/p')
+          test "$(tail -c 32 "$RUNNER_TEMP/public.der" | base64 -w0)" = "$pinned"
+          cd "$RUNNER_TEMP/publication"
+          openssl pkeyutl -sign -inkey "$key" -rawin -in manifest.yml -out "$RUNNER_TEMP/signature"
+          openssl pkeyutl -verify -pubin -keyform DER -inkey "$RUNNER_TEMP/public.der" -rawin -in manifest.yml -sigfile "$RUNNER_TEMP/signature"
+          base64 -w0 "$RUNNER_TEMP/signature" > manifest.yml.sig
+          echo >> manifest.yml.sig
+      - name: Publish both files in one commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          # Keep the publication history independent of the source tree.
+          parent=()
+          if [[ -f $RUNNER_TEMP/parent ]]; then parent=(-p "$(cat "$RUNNER_TEMP/parent")"); fi
+          tree=$(for file in manifest.yml manifest.yml.sig; do
+            printf '100644 blob %s\t%s\n' "$(git hash-object -w "$RUNNER_TEMP/publication/$file")" "$file"
+          done | git mktree)
+          commit=$(git commit-tree "$tree" "${parent[@]}" -m "Publish dashboard manifest for $GITHUB_SHA")
+          git fetch origin main
+          git diff --exit-code FETCH_HEAD "$GITHUB_SHA" -- manifest.yml
+          git push origin "$commit:refs/heads/signed-manifest"

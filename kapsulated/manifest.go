@@ -23,11 +23,10 @@ import (
 // Pin the verification key independently of everything we download. Only the
 // isolated development build reads a local copy or overrides the download site.
 var manifestKey = "7vbXN/DNM8LuveYNY7TKt2RprUBYr1OvmruzU7sXawU="
-var manifestURL = "https://raw.githubusercontent.com/PRDeving/kapsulate/main/manifest.yml"
+var manifestURL = "https://raw.githubusercontent.com/PRDeving/kapsulate/signed-manifest/manifest.yml"
 var testDownloadOrigin string
 
 type panelManifest struct {
-	Version  int
 	Revision uint64
 	Cloud    struct{ URL string }
 }
@@ -77,10 +76,18 @@ func verifyManifest(data, encoded []byte, pinnedKey string) (panelManifest, erro
 	if err != nil || !ed25519.Verify(key, data, sig) {
 		return m, errors.New("invalid manifest signature")
 	}
+	return parseManifest(data)
+}
+
+func parseManifest(data []byte) (panelManifest, error) {
+	var m panelManifest
+	if len(data) > 8192 {
+		return m, errors.New("dashboard manifest too large")
+	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if dec.Decode(&m) != nil || dec.Decode(new(any)) != io.EOF ||
-		m.Version != 1 || m.Revision == 0 || !validOrigin(m.Cloud.URL) {
+		m.Revision == 0 || !validOrigin(m.Cloud.URL) {
 		return panelManifest{}, errors.New("invalid dashboard manifest")
 	}
 	return m, nil

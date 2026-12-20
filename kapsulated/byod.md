@@ -1,9 +1,11 @@
 # Link a host to Kapsulate Cloud
 
 The [public manifest](../manifest.yml) selects the dashboard origin. The
-current URL points to a dashboard on the same machine. On registration,
-a configured daemon fetches the manifest and its detached Ed25519
-[signature](../manifest.yml.sig) from this repository's main branch.
+current URL points to a dashboard on the same machine. Changes on `main`
+trigger a workflow that adds an increasing revision and publishes the signed
+pair on the separate `signed-manifest` branch, independently of releases.
+On registration, a configured daemon fetches the [published manifest](https://github.com/PRDeving/kapsulate/blob/signed-manifest/manifest.yml)
+and its detached Ed25519 [signature](https://github.com/PRDeving/kapsulate/blob/signed-manifest/manifest.yml.sig).
 It verifies the exact bytes with a pinned public key before contacting the
 dashboard and rejects older or conflicting revisions. Only literal loopback
 addresses may use HTTP. The agent binary has a separate signing key.
