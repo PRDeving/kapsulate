@@ -1,25 +1,28 @@
-// Package skills installs the host skill bundled with this CLI build.
+// Package skills fetches and installs the current host skill from the public repository.
 package skills
 
 import (
+	"context"
 	"crypto/sha256"
-	"embed"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
 
-//go:embed kapsulate/SKILL.md kapsulate/agents/*.yaml kapsulate/references/*.md kapsulate/scripts/*.sh kapsulate/scripts/*.bash
-var bundle embed.FS
-
+const repository = "https://github.com/PRDeving/kapsulate.git"
 const marker = ".kapsulate.sha256"
 
-// Install works without a running daemon or a checkout.
+// Install fetches one snapshot per invocation, even when updating both clients.
 func Install(target string) error {
+	if target != "agents" && target != "claude" && target != "both" {
+		return errors.New("expected skill target both, agents or claude")
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -27,20 +30,57 @@ func Install(target string) error {
 	if !filepath.IsAbs(home) {
 		return errors.New("skill installation requires an absolute home directory")
 	}
+	tmp, err := os.MkdirTemp("", "kapsulate-skill-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	src, err := fetch(tmp)
+	if err != nil {
+		return err
+	}
 	copyTo := func(agent string) error {
-		return install(filepath.Join(home, "."+agent, "skills"))
+		return install(filepath.Join(home, "."+agent, "skills"), src)
 	}
-	switch target {
-	case "agents", "claude":
-		return copyTo(target)
-	case "both":
+	if target == "both" {
 		return errors.Join(copyTo("agents"), copyTo("claude"))
-	default:
-		return errors.New("expected skill target both, agents or claude")
 	}
+	return copyTo(target)
 }
 
-func install(parent string) error {
+func fetch(dir string) (fs.FS, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	git := func(args ...string) error {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null"}, args...)...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+		cmd.Stderr = os.Stderr
+		return cmd.Run()
+	}
+
+	// Pin HEAD before checking out the skill. No other blobs are needed.
+	if err := git("clone", "--quiet", "--depth=1", "--filter=blob:none", "--no-tags",
+		"--no-checkout", "--branch=main", repository, "."); err != nil {
+		return nil, fmt.Errorf("fetch Kapsulate skill from main: %w", err)
+	}
+	if err := git("checkout", "--quiet", "HEAD", "--", "skills/kapsulate"); err != nil {
+		return nil, fmt.Errorf("check out skills/kapsulate: %w", err)
+	}
+	root := filepath.Join(dir, "skills", "kapsulate")
+	info, err := os.Lstat(root)
+	if err != nil || !info.IsDir() {
+		return nil, errors.New("missing skills/kapsulate directory")
+	}
+	src := os.DirFS(root)
+	entry, err := fs.Stat(src, "SKILL.md")
+	if err != nil || !entry.Mode().IsRegular() || entry.Size() == 0 {
+		return nil, errors.New("missing or empty SKILL.md in skills/kapsulate")
+	}
+	return src, nil
+}
+
+func install(parent string, src fs.FS) error {
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return err
 	}
@@ -50,22 +90,8 @@ func install(parent string) error {
 		return err
 	}
 	defer os.RemoveAll(stage)
-	src, err := fs.Sub(bundle, "kapsulate")
-	if err != nil {
-		return err
-	}
 	if err := os.CopyFS(stage, src); err != nil {
 		return err
-	}
-	// embed.FS does not preserve the executable bit.
-	scripts, err := fs.Glob(src, "scripts/*.sh")
-	if err != nil {
-		return err
-	}
-	for _, name := range scripts {
-		if err := os.Chmod(filepath.Join(stage, name), 0755); err != nil {
-			return err
-		}
 	}
 	sum, err := digest(stage)
 	if err != nil {

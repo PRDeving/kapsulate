@@ -22,7 +22,7 @@ install_kapsulate() (
             --help|-h)
                 cat <<'HELP'
 Usage: bash install.sh [--check] [--standalone] [--local PATH/kapsulate] [--skills=TARGET | --no-skills]
-Place kapsulated beside a local CLI binary.
+Place kapsulated beside a local CLI binary. Skills are fetched from GitHub main on every install.
   --skills=both     Install the Kapsulate skill for both targets (default).
   --skills=agents   Install only in ~/.agents/skills/kapsulate.
   --skills=claude   Install only in ~/.claude/skills/kapsulate.
@@ -61,6 +61,7 @@ HELP
         command -v cmp >/dev/null || missing+=(diffutils)
         command -v flock >/dev/null || missing+=(util-linux)
         if [[ $skills != none ]]; then
+            command -v git >/dev/null || missing+=(git)
             command -v jq >/dev/null || missing+=(jq)
         fi
         if ! command -v sha256sum >/dev/null || ! command -v timeout >/dev/null; then

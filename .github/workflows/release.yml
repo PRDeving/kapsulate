@@ -9,7 +9,6 @@ on:
       - 'kapsulated/**/*.go'
       - 'internal/**/*.go'
       - 'pkg/**/*.go'
-      - 'skills/**'
       - 'install.sh'
       - '!**/*_test.go'
       - 'go.mod'

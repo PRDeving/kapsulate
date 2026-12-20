@@ -17,7 +17,7 @@ func TestUpgradeManagedSkill(t *testing.T) {
 	must(t, err)
 	must(t, os.WriteFile(filepath.Join(dst, marker), []byte(sum), 0600))
 
-	must(t, Install("claude"))
+	must(t, install(filepath.Dir(dst), os.DirFS("../../skills/kapsulate")))
 	if _, err := os.Stat(old); !os.IsNotExist(err) || !managed(dst) {
 		t.Fatal("expected a complete replacement of the previous managed version")
 	}
@@ -46,7 +46,8 @@ func TestPreserveCustomSkills(t *testing.T) {
 	must(t, os.MkdirAll(filepath.Dir(agents), 0700))
 	must(t, os.MkdirAll(claude, 0700))
 	must(t, os.Symlink(claude, agents))
-	must(t, Install("both"))
+	must(t, install(filepath.Dir(agents), os.DirFS("../../skills/kapsulate")))
+	must(t, install(filepath.Dir(claude), os.DirFS("../../skills/kapsulate")))
 	if _, err := os.Lstat(filepath.Join(claude, "SKILL.md")); !os.IsNotExist(err) {
 		t.Fatal("changed an unmanaged directory")
 	}
@@ -57,11 +58,11 @@ func TestPreserveCustomSkills(t *testing.T) {
 
 func TestPreserveAddedFiles(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	must(t, Install("agents"))
+	must(t, install(filepath.Join(os.Getenv("HOME"), ".agents", "skills"), os.DirFS("../../skills/kapsulate")))
 	dst := filepath.Join(os.Getenv("HOME"), ".agents", "skills", "kapsulate")
 	added := filepath.Join(dst, "custom")
 	must(t, os.WriteFile(added, []byte("personal"), 0600))
-	must(t, Install("agents"))
+	must(t, install(filepath.Join(os.Getenv("HOME"), ".agents", "skills"), os.DirFS("../../skills/kapsulate")))
 	data, err := os.ReadFile(added)
 	must(t, err)
 	if string(data) != "personal" {

@@ -46,11 +46,15 @@ the installer creates, enables and starts the `kapsulate-host.service` user unit
 
 ### Agent skills
 
-By default the installer places the Kapsulate skill in both user directories.
-The CLI binary contains the complete skill, so local and downloaded installs
-use matching revisions without a separate download. The installer checks
-for jq when skills are enabled and includes it in APT setup when needed.
-`--check` performs preflight checks without writing any skills.
+On every install, the CLI uses Git to fetch the latest `skills/kapsulate`
+directory from `main` at [PRDeving/kapsulate](https://github.com/PRDeving/kapsulate).
+Both destinations use the same commit. Git metadata is discarded after the
+copy. Skill updates are independent of CLI releases.
+
+This also applies to `--local`, which selects the host binaries only.
+The installer checks for Git and jq and includes them in APT setup when
+needed. `--check` skips downloads and writes. Use `--no-skills` for offline
+local installs or to skip both skill dependencies.
 
 | Installer option | Destination |
 | --- | --- |
@@ -70,10 +74,11 @@ checkout, use `make install INSTALL_FLAGS="--standalone --no-skills"` to
 skip both skills without systemd.
 
 Run `kapsulate skills install` to install or refresh both copies separately,
-or add `agents` or `claude` for one destination. This uses the installed
-CLI without starting the daemon or installing packages. Ensure jq is
-available before running the skill helpers. For a checkout build set
-`KAPSULATE_BIN` to the absolute path of `build/kapsulate`.
+or add `agents` or `claude` for one destination. This requires Git and
+access to GitHub. It works without a running daemon. A failed download
+leaves existing skills intact. Ensure jq is available for the helpers.
+For a checkout build set `KAPSULATE_BIN` to the absolute path of
+`build/kapsulate`.
 
 Updates replace only unmodified, installer-managed copies. Existing symlinks,
 custom directories and locally edited copies are skipped with a warning.
@@ -108,9 +113,10 @@ before changing service path or mode.
 
 The [release workflow](../.github/workflows/release.yml) runs after merging
 a PR into `main` that changes production Go code under `kapsulate-cli/`,
-`kapsulated/`, `pkg/` or `internal/`, the embedded files under `skills/`,
-`go.mod`, `go.sum`, the root Makefile or `install.sh`. Documentation outside
-the skill and `*_test.go` changes alone do not trigger publication. The workflow checks [CI](../.github/workflows/checks.yml)
+`kapsulated/`, `pkg/` or `internal/`, or changes `go.mod`, `go.sum`, the root
+Makefile or `install.sh`. Changes limited to `skills/`, documentation or
+`*_test.go` files do not trigger a binary release. The workflow checks
+[CI](../.github/workflows/checks.yml)
 for the final PR commit. Dispatching **Kapsulate release** on `main` runs
 the full checks on that revision.
 

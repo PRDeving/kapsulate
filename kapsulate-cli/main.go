@@ -13,8 +13,8 @@ import (
 	"strings"
 
 	"github.com/PRDeving/kapsulate/internal/local"
+	"github.com/PRDeving/kapsulate/internal/skills"
 	"github.com/PRDeving/kapsulate/pkg/hostspec"
-	"github.com/PRDeving/kapsulate/skills"
 )
 
 const usage = `kapsulate host start | stop | status | uninstall

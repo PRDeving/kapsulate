@@ -49,8 +49,11 @@ test ! -e "$HOME/apt-log"
 for tool in bash uname timeout sha256sum cmp flock; do
     ln -s "$(command -v "$tool")" "$tools/$tool"
 done
+PATH="$tools" "$installer" --local "$src" --standalone --check --no-skills
+if PATH="$tools" "$installer" --local "$src" --standalone --check 2>error; then exit 1; fi
+grep -F 'Missing host dependencies: git' error
+ln -s "$(command -v git)" "$tools/git"
 if [[ ! -e $tools/jq ]]; then
-    PATH="$tools" "$installer" --local "$src" --standalone --check --no-skills
     if PATH="$tools" "$installer" --local "$src" --standalone --check 2>error; then exit 1; fi
     grep -F 'Missing host dependencies: jq' error
     ln -s "$(command -v jq)" "$tools/jq"
@@ -64,6 +67,18 @@ grep -i kvm error
 grep -Fx -- '-- apt-get install -y --no-remove qemu-utils' "$HOME/apt-log"
 test ! -e "$KAPSULATE_INSTALL_DIR"
 unlink "$HOME/no-kvm"
+
+# Route the official URL to an offline Git fixture, independent of the binary.
+upstream="$fixture/upstream"
+git init -q -b main "$upstream"
+git -C "$upstream" config uploadpack.allowFilter true
+mkdir "$upstream/skills"
+cp -R "$skill" "$upstream/skills/kapsulate"
+git -C "$upstream" add skills
+git -C "$upstream" -c user.name=Tests -c user.email=tests@example.org commit -qm initial
+export GIT_CONFIG_COUNT=1
+export GIT_CONFIG_KEY_0="url.file://$upstream.insteadOf"
+export GIT_CONFIG_VALUE_0=https://github.com/PRDeving/kapsulate.git
 
 # Pipe the script through Bash, serving the release files offline.
 mkdir "$fixture/release"
@@ -91,6 +106,22 @@ check_skill() (
 )
 agents=$HOME/.agents/skills/kapsulate
 claude=$HOME/.claude/skills/kapsulate
+check_skill "$agents"
+check_skill "$claude"
+# A new main revision must update the previous install with the very same CLI.
+echo 'Updated upstream' >> "$upstream/skills/kapsulate/SKILL.md"
+git -C "$upstream" -c user.name=Tests -c user.email=tests@example.org commit -qam update
+"$cli" skills install agents
+grep -Fx 'Updated upstream' "$agents/SKILL.md"
+check_skill "$claude"
+bash -s -- --standalone < "$installer"
+for dest in "$agents" "$claude"; do
+    cmp "$upstream/skills/kapsulate/SKILL.md" "$dest/SKILL.md"
+    test ! -e "$dest/.git"
+done
+skill="$upstream/skills/kapsulate"
+# A failed fetch leaves both existing copies available.
+if GIT_CONFIG_KEY_0="url.file://$fixture/missing.insteadOf" "$cli" skills install; then exit 1; fi
 check_skill "$agents"
 check_skill "$claude"
 check_pair() {

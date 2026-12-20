@@ -31,10 +31,11 @@ kapsulate node send UUID "Review the tests in this project"
 
 ## Agent skill
 
-The installer sets up the [Kapsulate skill](skills/kapsulate/SKILL.md) for
-agents using `~/.agents/skills/kapsulate` and for Claude Code using
-`~/.claude/skills/kapsulate`. It includes Bash helpers to inspect nodes,
-delegate work, follow tickets and diagnose runs. They require jq.
+The installer fetches the latest [Kapsulate skill](skills/kapsulate/SKILL.md)
+from this repository's `main` branch using Git. It installs or updates
+`~/.agents/skills/kapsulate` and `~/.claude/skills/kapsulate` by default.
+The Bash helpers use jq to inspect nodes, delegate work, follow tickets
+and diagnose runs.
 
 Use `--skills=agents` or `--skills=claude` for one destination. To skip both
 and leave any existing skills in place, run
@@ -43,7 +44,8 @@ and leave any existing skills in place, run
 wget -qO- https://github.com/PRDeving/kapsulate/releases/latest/download/install.sh | bash -s -- --no-skills
 ```
 
-To install the bundled skill later, run `kapsulate skills install`.
+Run `kapsulate skills install` again to pull the latest skill without
+updating the CLI or restarting the host. Locally edited copies are preserved.
 [Installation options](kapsulate-cli/README.md#agent-skills) cover updates
 and local customizations.
 
