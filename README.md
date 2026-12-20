@@ -1,151 +1,63 @@
-# Kapsulate
+<h1 align="center">
+  <img src="assets/kapsulate-pod.svg" width="72" height="72" alt=""><br>
+  Kapsulate
+</h1>
 
-Run development agents in local QEMU/KVM virtual machines. Each node has its
-own disk, terminals, Docker containers and task board. You can create nodes
-and connect over SSH without a Kapsulate Cloud account.
+<p align="center">
+  <strong>Run coding agents in isolated Linux virtual machines on your own hardware.</strong>
+</p>
 
-## Your first node
+<p align="center">
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#documentation">Docs</a> ·
+  <a href="https://github.com/PRDeving/kapsulate/releases">Releases</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
 
-Use Linux x86-64 with KVM access, Bash and wget. Install as a regular user.
+One host can run multiple QEMU/KVM nodes without a Kapsulate Cloud account.
+Each node has its own disk, agent profiles, terminals, Docker containers and
+task board.
+
+![The Kapsulate command-line client talks to the host daemon over a Unix socket. The daemon manages two separate virtual machines.](assets/architecture.svg)
+
+## Quickstart
+
+Run as a regular user on **Linux x86-64** with [KVM access](kapsulate-cli/README.md#prepare-the-host),
+Bash and wget. The installer includes the [agent skill](kapsulate-cli/README.md#agent-skills)
+by default.
 
 ```bash
 wget -qO- https://github.com/PRDeving/kapsulate/releases/latest/download/install.sh | bash
 export PATH="$HOME/.local/bin:$PATH"
-kapsulate host status
 kapsulate node create
 kapsulate node list
 ```
 
-The installer checks QEMU and VirtioFS. On APT systems it uses sudo to install
-missing packages. Without a systemd user session, replace `| bash` with
-`| bash -s -- --standalone`. See the [installation guide](kapsulate-cli/README.md#installation).
+Kapsulate downloads and verifies the runtime image on first use.
 
-The first node downloads and verifies the runtime image. Replace `UUID` with
-the identifier printed by the CLI and run `kapsulate node ssh UUID`.
-The session starts in `/project`. Sign in to your preferred runner inside
-the VM before sending work.
-
-```bash
-kapsulate node send UUID "Review the tests in this project"
-```
-
-## Agent skill
-
-The installer fetches the latest [Kapsulate skill](skills/kapsulate/SKILL.md)
-from this repository's `main` branch using Git. It installs or updates
-`~/.agents/skills/kapsulate` and `~/.claude/skills/kapsulate` by default.
-The Bash helpers use jq to inspect nodes, delegate work, follow tickets
-and diagnose runs.
-
-Use `--skills=agents` or `--skills=claude` for one destination. To skip both
-and leave any existing skills in place, run
+1. **On the host**, run `kapsulate node ssh UUID` with the ID from `node list`.
+2. **Inside the VM**, clone your repository into `/project` and
+   [sign in to Codex](runtime/docs/operations.md#answer-unblock-and-retry) or
+   [configure Claude Code](runtime/docs/operations.md#classifier-runner-and-model).
+3. **Back on the host**, send a task to the same node.
 
 ```bash
-wget -qO- https://github.com/PRDeving/kapsulate/releases/latest/download/install.sh | bash -s -- --no-skills
+kapsulate node send UUID "Find gaps in test coverage"
 ```
 
-Run `kapsulate skills install` again to pull the latest skill without
-updating the CLI or restarting the host. Locally edited copies are preserved.
-[Installation options](kapsulate-cli/README.md#agent-skills) cover updates
-and local customizations.
+Use the receipt to [follow the task](runtime/docs/operations.md#3-trace-a-ticket-to-its-terminal).
+For code changes, the [default workflow](runtime/docs/default-workflow.md#lifecycle-of-an-initiative)
+can publish draft pull requests once all units pass verification.
 
-## Components
+![The workflow plans the request, develops and reviews each unit, then verifies it. Changes go back to development. Approved units proceed to draft pull requests.](assets/workflow.svg)
 
-| Component | Purpose | Location |
-| --- | --- | --- |
-| [kapsulate-cli](kapsulate-cli/README.md) | `kapsulate` command-line client | Host |
-| [kapsulated](kapsulated/README.md) | VM lifecycle, disks, networking and power | Host |
-| [runtime](runtime/README.md) | Debian, Docker Compose, Herdr, Beads and workflows | Each VM |
+## Documentation
 
-Each node opens a management connection and one connection per
-[TCP tunnel](kapsulate-cli/README.md#forward-tcp-ports). The [protocol](protocol/README.md)
-defines enrollment, telemetry, events and commands.
+| Topic | Guides |
+| --- | --- |
+| Getting started | [Installation](kapsulate-cli/README.md#installation) · [Agent skill](skills/kapsulate/SKILL.md) · [Private and shared projects](kapsulate-cli/README.md#work-with-a-local-project) |
+| Managing nodes | [CLI](kapsulate-cli/README.md) · [Networking](kapsulate-cli/README.md#forward-tcp-ports) · [Sleep and wake](kapsulate-cli/README.md#idle-shutdown) · [Troubleshooting](runtime/docs/operations.md#troubleshoot-a-node) |
+| Running agents | [Workflows](runtime/docs/workflow.md) · [GitHub publishing](runtime/docs/operations.md#github-and-publishing) · [Task tracking](skills/kapsulate/references/tasks.md) |
+| Architecture | [Host daemon](kapsulated/README.md) · [Runtime](runtime/README.md) · [Node protocol](protocol/README.md) · [Cloud host permissions](kapsulated/byod.md) |
 
-## Inside a node
-
-The [runtime](runtime/docs/runtime.md) dispatches work. Beads tracks tasks,
-Herdr manages terminals and SQLite records attempts and event delivery.
-Follow an [initiative](runtime/docs/default-workflow.md#lifecycle-of-an-initiative)
-from request to commits, pull requests and cleanup. For stalled tasks see
-[troubleshooting](runtime/docs/operations.md#troubleshoot-a-node).
-
-## Build and install the host
-
-With Go 1.23 or later, `make build` creates `build/kapsulate` and
-`build/kapsulated`. Use `make cli` or `make daemon` to build them individually.
-Both share a [local protocol](internal/local) and [service management](internal/service).
-
-`make install` builds and installs both executables. After building, you can
-also run `./install.sh --local build/kapsulate`.
-
-## Local development
-
-To use a checkout without a release, prepare the [host](kapsulate-cli/README.md#prepare-the-host)
-and [image build tools](runtime/README.md#local-build). From the repository
-root, run these commands as a regular user.
-
-```bash
-./install.sh --check
-make -C runtime image
-make install
-export PATH="$HOME/.local/bin:$PATH"
-kapsulate host status
-kapsulate node create --image "$PWD/runtime/build/runtime-linux-amd64.qcow2"
-kapsulate node list
-kapsulate node status UUID
-kapsulate node ssh UUID
-```
-
-The default node has a private disk. Add `--fs PATH` only to share a directory
-with **write access to host files**. Nodes start with fresh agent profiles.
-Authenticate Codex, Claude or Git inside each node as needed.
-
-After [ten idle minutes](kapsulate-cli/README.md#idle-shutdown) private nodes
-hibernate and shared nodes shut down. Work, scheduled checks and retries
-can wake them. A manual stop requires a manual start.
-
-Internet access is enabled by default. Use `kapsulate node create --internet off`
-or [change access live](kapsulate-cli/README.md#control-internet-access).
-[Discover services](kapsulate-cli/README.md#discover-tcp-services) with
-`kapsulate node services UUID` and open a tunnel with `kapsulate node forward UUID 3000`.
-
-## Connect to Kapsulate Cloud
-
-[Registration](kapsulated/byod.md) is optional. Running `kapsulate host register`,
-installing the proprietary agent and approving the code grants an operator access to **all current and future
-nodes on this host**, including task and notification history. Withdraw access
-with `kapsulate host unregister`.
-
-## Tests and releases
-
-```bash
-make test
-go test -race ./...
-python3 -m pip install PyYAML jsonschema -r runtime/app/telemetry-requirements.txt
-make -C runtime test
-```
-
-After building both binaries and the runtime image, run integration checks
-in disposable VMs.
-
-```bash
-tests/smoke-runtime
-tests/smoke-power
-export KAPSULATE_TEST_IMAGE="$PWD/runtime/build/runtime-linux-amd64.qcow2"
-tests/smoke-go
-```
-
-[CI](.github/workflows/checks.yml) tests the host, runtime and KVM integration.
-[GitHub Actions](.github/workflows/release.yml) verifies the [runtime image](runtime/README.md#distribution)
-before [publishing host assets](kapsulate-cli/README.md#distribution).
-
-## Contributing
-
-See the [contribution guide](CONTRIBUTING.md) for development and pull
-requests. Follow the [security policy](SECURITY.md) for private reports.
-
-## License
-
-Kapsulate is distributed under the [MIT License](LICENSE). Third-party tools
-in the image retain their own licenses. See [third-party notices](THIRD_PARTY_NOTICES.md)
-and the `licenses.tar.gz` archive in the host release.
+[MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Security policy](SECURITY.md)

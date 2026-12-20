@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="0 0 820 154" role="img" aria-labelledby="title description">
+  <title id="title">From a feature request to draft pull requests</title>
+  <desc id="description">Read left to right. The default workflow plans units of work. Each unit cycles through development, review and verification until approved. Once all units pass, the workflow can publish drafts.</desc>
+  <defs>
+    <path id="arrow" d="M-41 0h82m-7-6 7 6-7 6"/>
+  </defs>
+  <rect width="820" height="154" rx="14" fill="#191d22"/>
+  <g fill="none" stroke="#9ba9b7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <use xlink:href="#arrow" x="170" y="77"/>
+    <use xlink:href="#arrow" x="330" y="77"/>
+    <use xlink:href="#arrow" x="490" y="77"/>
+    <use xlink:href="#arrow" x="650" y="77"/>
+    <path d="M570 44v-7q0-12-12-12H262q-12 0-12 12v7" stroke-dasharray="4 5"/>
+    <path d="m244 38 6 6 6-6"/>
+  </g>
+  <rect x="300" y="10" width="220" height="30" fill="#191d22"/>
+
+  <!-- Plan, code, review, verify and publish. -->
+  <g fill="none" stroke="#8dedce" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M82 65h24M82 77h24M82 89h16M73 65h.5M73 77h.5M73 89h.5"/>
+    <path d="m239 67-10 10 10 10m22-20 10 10-10 10m-7-25-8 30"/>
+    <circle cx="406" cy="73" r="13"/>
+    <path d="m416 83 11 11"/>
+    <circle cx="570" cy="77" r="17"/>
+    <path d="m562 77 6 6 10-12"/>
+    <circle cx="718" cy="64" r="4"/>
+    <circle cx="718" cy="90" r="4"/>
+    <circle cx="742" cy="90" r="4"/>
+    <path d="M718 68v18m24 0V72q0-7-7-7h-5m6-6-6 6 6 6"/>
+  </g>
+  <g font-family="system-ui, sans-serif" text-anchor="middle" fill="#f0f3f6" font-size="24" font-weight="600">
+    <text x="410" y="31" fill="#c1ccd6" font-size="21" font-weight="400">Changes needed</text>
+    <text x="90" y="130">Plan</text>
+    <text x="250" y="130">Develop</text>
+    <text x="410" y="130">Review</text>
+    <text x="570" y="130">Verify</text>
+    <text x="730" y="130">Draft PRs</text>
+  </g>
+</svg>

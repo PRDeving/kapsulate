@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="0 0 64 64" fill="#25292e">
+  <title>Kapsulate</title>
+  <style>@media (prefers-color-scheme: dark) { svg { fill: #f0f3f6 } }</style>
+  <path id="shell" d="M50.5 13.81 35.5 5.15a7 7 0 0 0-7 0l-18 10.4A7 7 0 0 0 7 21.61v20.78a7 7 0 0 0 3.5 6.06l8.57-6.63A5 5 0 0 1 17 37.77V26.23a5 5 0 0 1 2.5-4.33l10-5.78a5 5 0 0 1 5 0l7.45 4.3Z"/>
+  <use xlink:href="#shell" transform="rotate(180 32 32)"/>
+  <circle cx="32" cy="32" r="7.5"/>
+</svg>

@@ -29,13 +29,46 @@ For protocol changes, regenerate the bindings with [protocol/generate](protocol/
 For bundled tools, update the version pins, [notices](THIRD_PARTY_NOTICES.md)
 and upstream license files together. Run `make release` to check packaging.
 
+## Build from source
+
+Follow the [host setup](kapsulate-cli/README.md#prepare-the-host) and
+[image build guide](runtime/README.md#local-build). From the repository
+root, run as a regular user.
+
+```bash
+./install.sh --check
+make -C runtime image
+make install
+export PATH="$HOME/.local/bin:$PATH"
+kapsulate host status
+kapsulate node create --image "$PWD/runtime/build/runtime-linux-amd64.qcow2"
+kapsulate node list
+```
+
+Use the printed node ID for `kapsulate node status UUID` and
+`kapsulate node ssh UUID`. To build without installing, run `make build`
+for both host binaries or `make cli` and `make daemon` individually.
+The [installer](kapsulate-cli/README.md#without-systemd) also accepts
+`./install.sh --local build/kapsulate`.
+
 ## Test a node
 
 For changes to boot, networking, disks, guest code or bundled workflows,
-use a disposable node on an x86-64 Linux host with KVM and the
-[image build tools](runtime/README.md#local-build). Follow the
-[VM test sequence](README.md#tests-and-releases). A shared folder gives
-the guest write access to host files. Use a disposable directory.
+use disposable nodes on an x86-64 Linux host with KVM. A shared folder
+gives the guest write access to host files. Use a disposable directory.
+After building the host binaries and runtime image, run
+
+```bash
+tests/smoke-runtime
+tests/smoke-power
+export KAPSULATE_TEST_IMAGE="$PWD/runtime/build/runtime-linux-amd64.qcow2"
+tests/smoke-go
+```
+
+[CI](.github/workflows/checks.yml) tests the host, runtime and KVM integration.
+The [release workflow](.github/workflows/release.yml) verifies the
+[runtime image](runtime/README.md#distribution) before
+[publishing host assets](kapsulate-cli/README.md#distribution).
 
 ## Open a pull request
 
