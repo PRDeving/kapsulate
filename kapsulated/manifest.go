@@ -7,9 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"strconv"
@@ -24,32 +22,10 @@ import (
 // isolated development build reads a local copy or overrides the download site.
 var manifestKey = "7vbXN/DNM8LuveYNY7TKt2RprUBYr1OvmruzU7sXawU="
 var manifestURL = "https://raw.githubusercontent.com/PRDeving/kapsulate/signed-manifest/manifest.yml"
-var testDownloadOrigin string
 
 type panelManifest struct {
 	Revision uint64
 	Cloud    struct{ URL string }
-}
-
-func download(ctx context.Context, address string, limit int64) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-	if err != nil {
-		return nil, err
-	}
-	client := http.Client{Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("download %s: %s", address, res.Status)
-	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-	if int64(len(data)) > limit {
-		return nil, errors.New("download too large")
-	}
-	return data, err
 }
 
 func validOrigin(raw string) bool {
