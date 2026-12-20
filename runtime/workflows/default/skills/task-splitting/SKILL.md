@@ -30,12 +30,29 @@ with dependencies justified by the code.
 - List functional prerequisite keys in `depends_on`. If a UI needs an API
   contract, the UI depends on the API key. Avoid cycles and external
   references. Use `[]` for an independent unit.
-- Use one consistent name per repository. Its units share a worktree, branch
-  and PR. The `expand` hook sequences them. Different repositories can run
-  concurrently when dependencies allow.
+- Use one consistent name per repository. Declare `write_paths` such as
+  ["api/users", "tests/users.py"]. Disjoint scopes use isolated worktrees
+  and integrate into one branch and PR. Overlapping or unknown scopes wait
+  for earlier writers. Include generated files and lockfiles. Do not invent
+  dependencies just because two units belong to the same repository.
 - Return `needs_input` with a specific question for missing decisions.
   Return `blocked` with the reason for technical obstacles.
 
 Return only the JSON plan. The `expand` hook creates units, development,
 review and verification tickets and dependencies. The publication hook opens
 one PR per repository once all units pass verification.
+
+## Contract dependencies
+
+Inspect call sites, schemas, payloads, errors, migrations and versioning.
+In every split unit return provides_contracts and requires_contracts as
+arrays of lower-case names, using [] when empty. Each changed contract
+has exactly one provider. Give it a real artifact, such as a schema,
+interface or shared fixtures, plus acceptance tests. The workflow adds
+dependencies from every consumer to that provider before ordering writers.
+
+For example, define an orders-api contract first. The server implementation
+and the client adapter both require orders-api. They can then work in
+parallel against its approved fixtures. If implementation depends on the
+other unit beyond that contract, also declare depends_on. Never add a
+placeholder contract task when the existing interface remains unchanged.

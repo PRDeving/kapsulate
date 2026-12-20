@@ -16,6 +16,8 @@ FLOW = Path(__file__).resolve().parents[1] / "workflows/default"
 SCRIPTS = FLOW / "scripts"
 with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
     from initiative import Project
+    import integration
+    import validation
     import correct
     import pulls
     import publish
@@ -98,6 +100,7 @@ class WorktreePermissions(unittest.TestCase):
             return self.git("ls-remote", "origin", "refs/heads/" + branch).split()[0]
         with patch.object(pulls, "remote", return_value="team/app"), patch.object(pulls, "api") as github, \
                 patch.object(publish, "records", return_value=prior), \
+                patch.object(publish, "validated", return_value="passed"), \
                 patch.object(publish, "candidates", return_value=["verify"]), \
                 patch.object(publish, "approved", return_value=(project, new, True)):
             task = dict(id="pub", title="Publish · Editor")
@@ -202,3 +205,137 @@ echo '{"structured_output": {}}'
             self.assertEqual(mode(self.tree / "src" / name), expected, name)
         for name in ("after", "stderr.log", "prepared.json", "runner-schema.json"):
             self.assertEqual(mode(folder / name), 0o600, name)
+
+    def test_isolated_writers_join_one_initiative_without_touching_primary_checkout(self):
+        from concurrent.futures import ThreadPoolExecutor
+        self.git("config", "user.name", "Integration")
+        self.git("config", "user.email", "test@example.org")
+
+        def develop(name):
+            meta = dict(initiative="test", unit=name, repo="repo", write_paths=[name], round=1)
+            task = name + ".1"
+            info = integration.prepare(self.project, meta, task)
+            work = Path(info["cwd"])
+            self.assertNotEqual(work, self.tree)
+            (work / name).write_text(name)
+            self.git("-C", work, "add", name)
+            self.git("-C", work, "commit", "-qm", name)
+            review = integration.prepare(self.project, dict(meta, development=task), name + ".2")
+            self.assertEqual(info, review)
+            return dict(meta, development=task), self.git("-C", work, "rev-parse", "HEAD")
+
+        def accept(delivery):
+            return integration.integrate(self.project, *delivery, True)
+
+        with ThreadPoolExecutor(2) as pool:
+            deliveries = list(pool.map(develop, ["api", "panel"]))
+            base = self.project.verify()
+            for meta, sha in deliveries:
+                self.assertEqual(base, self.git("rev-parse", sha + "^"))
+            tips = list(pool.map(accept, deliveries))
+        self.assertIn(self.project.verify(), tips)
+        for delivery in deliveries:
+            self.assertEqual(self.project.verify(), accept(delivery))
+        for name in ("api", "panel"):
+            self.assertEqual((self.tree / name).read_text(), name)
+            self.assertFalse((self.repo / name).exists())
+        self.assertTrue(self.project.clean())
+
+        proofs = {meta["unit"]: {"verify": {"result": {"status": "approved", "integrated_commit": tip}}}
+                  for (meta, _), tip in zip(deliveries, tips)}
+        approvals = [(self.project, sha, True) for _, sha in deliveries]
+        with patch.object(publish, "validated", return_value="passed"), \
+                patch.object(publish, "candidates", return_value=list(proofs)), \
+                patch.object(publish, "approved", side_effect=approvals), \
+                patch.object(publish, "records", side_effect=lambda key: proofs.get(key, {})), \
+                patch.object(publish, "publish", return_value="draft") as create:
+            result = publish.run(dict(id="pub", title="Publish · App"), False)
+            self.assertEqual(["draft"], result["pulls"])
+            create.assert_called_once_with(self.project, "App", self.project.verify(), False, previous=None)
+
+    def test_integration_refuses_foreign_commits_and_edits_outside_the_plan(self):
+        self.git("config", "user.name", "Test")
+        self.git("config", "user.email", "test@example.org")
+        meta = dict(initiative="test", unit="api", repo="repo", write_paths=["api"], round=1)
+        tree = Path(integration.prepare(self.project, meta, "task")["cwd"])
+        initial = self.project.verify()
+        for filename, reason in [("panel", "outside its plan"), ("api", "one commit")]:
+            (tree / filename).write_text("test")
+            self.git("-C", tree, "add", filename)
+            self.git("-C", tree, "commit", "-qm", filename)
+            head = self.git("-C", tree, "rev-parse", "HEAD")
+            with self.assertRaisesRegex(ValueError, reason):
+                integration.integrate(self.project, dict(meta, development="task"), head, True)
+            self.assertEqual(initial, self.project.verify())
+
+    def test_incompatible_client_and_server_merge_cleanly_but_require_a_correction(self):
+        self.git("config", "user.name", "Integration")
+        self.git("config", "user.email", "test@example.org")
+        units, history = [], {"exp": {"expand": {"result": dict(units=["api", "client"], validation="gate")}}}
+        gate = dict(parent="test", status="in_progress", labels=["action:validate"], description="Validate",
+                    acceptance_criteria="Client can read count",
+                    metadata=dict(ticket_key="validate", initiative="test", expansion="exp"))
+        pub = dict(metadata=dict(initiative="test", expansion="exp"))
+        for key in ("api", "client"):
+            units.append(dict(id=key, status="closed", labels=["role:unit"], title=key, metadata=dict(repo="repo")))
+            history[key] = {"complete-unit": {"result": dict(status="accepted", evidence="verify-" + key)}}
+
+        def develop(key, code, number=1):
+            task = key + str(number)
+            meta = dict(initiative="test", unit=key, repo="repo", write_paths=[key + ".py"], round=number,
+                        first_round=number)
+            tree = Path(integration.prepare(self.project, meta, task)["cwd"])
+            (tree / (key + ".py")).write_text(code)
+            self.git("-C", tree, "add", key + ".py")
+            self.git("-C", tree, "commit", "-qm", task)
+            return dict(meta, development=task), self.git("-C", tree, "rev-parse", "HEAD")
+
+        def approve(meta, commit):
+            tip = integration.integrate(self.project, meta, commit, True)
+            proof = dict(status="approved", repo="repo", source_commit=commit, integrated_commit=tip)
+            history["verify-" + meta["unit"]] = {"verify": {"result": proof}}
+
+        def bd(op, key):
+            return units if op == "children" else [gate if key == "gate" else pub]
+
+        def validate():
+            snapshot = validation.context("gate")
+            worker.check(FLOW, "schemas/validation-context.json", snapshot)
+            tree, = snapshot["repositories"]
+            checks = []
+            for kind, args in [("suite", ["git", "diff", "--exit-code", "HEAD"]),
+                               ("integration", [sys.executable, "-B", "client.py"])]:
+                run = subprocess.run(args, cwd=tree["cwd"], capture_output=True, text=True)
+                checks.append(dict(repo="repo", kind=kind, commit=tree["commit"], command=" ".join(args),
+                                   exit_code=run.returncode, evidence=run.stderr or "Passed"))
+            fixes = []
+            if checks[-1]["exit_code"]:
+                self.assertIn("KeyError: 'count'", checks[-1]["evidence"])
+                fixes.append(dict(unit="api", title="Return count", description="The client needs count",
+                                  acceptance_criteria=["client.py passes"]))
+            report = dict(verdict="changes_requested" if fixes else "passed", fixes=fixes, checks=checks,
+                          summary="Integrated client check")
+            worker.check(FLOW, "schemas/validation-report.json", report)
+            result = validation.finish("gate", report)
+            worker.check(FLOW, "schemas/validation.json", result)
+            history["gate"] = {"validate-integration": {"result": result}}
+            return result["status"]
+
+        server = develop("api", "response = {'total': 1}")
+        client = develop("client", "from api import response\nassert response['count'] == 1")
+        approve(*server)
+        approve(*client)
+        with patch.object(validation, "Project", return_value=self.project), patch.object(validation, "bd", bd), \
+                patch.object(validation, "records", side_effect=lambda key: history.get(key, {})), \
+                patch.object(validation, "Children") as children, patch.object(validation, "command") as link:
+            children.return_value.add.return_value = "correction"
+            self.assertEqual(validate(), "corrections")
+            children.assert_called_once_with("api")
+            link.assert_called_once_with("bd", "dep", "add", "gate", "correction")
+            old = self.project.verify()
+            self.assertEqual(validation.validated("pub", {"repo": old}), "delivery_outdated")
+            approve(*develop("api", "response = {'count': 1}", 2))
+            self.assertEqual(validate(), "passed")
+            gate["status"] = "closed"
+            self.assertEqual(validation.validated("pub", {"repo": self.project.verify()}), "passed")
+            self.assertEqual(validation.validated("pub", {"repo": old}), "delivery_outdated")

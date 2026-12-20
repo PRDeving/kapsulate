@@ -26,6 +26,13 @@ agents:
     skills: [development]
     limits: {concurrency: 3, max_runs_per_task: 10}
 
+  validator:
+    runner: codex
+    model: gpt-6.2-sol
+    prompt: agents/validator.md
+    skills: []
+    limits: {concurrency: 1}
+
   reviewer:
     runner: codex
     model: gpt-6.2-sol
@@ -65,7 +72,11 @@ hooks:
     run:
       - agent: investigator
         output: schemas/investigation.json
+      - script: scripts/resolve.py
+        output: schemas/resolution.json
     outcomes:
+      - when: {action: scheduled}
+        transition: {status: closed, unassign: true}
       - when: {action: fix}
         sequence:
           - create_tasks: {from: fixes, identity: key, duplicate: ignore, type: task, labels: {add: [action:classify]}}
@@ -172,6 +183,25 @@ hooks:
       - when: {status: blocked}
         transition: {status: blocked}
 
+  - name: validate-integration
+    on: task.available
+    claim: {type: task, labels: {every: [action:validate]}}
+    run:
+      - script: scripts/validation.py
+        output: schemas/validation-context.json
+      - agent: validator
+        workspace: input
+        output: schemas/validation-report.json
+      - script: scripts/validation-result.py
+        output: schemas/validation.json
+    outcomes:
+      - when: {status: passed}
+        transition: {status: closed, unassign: true}
+      - when: {status: corrections}
+        transition: {status: open, unassign: true}
+      - when: {status: blocked}
+        transition: {status: blocked, unassign: true}
+
   - name: publish
     on: task.available
     claim: {type: task, labels: {every: [action:publish]}}
@@ -184,6 +214,8 @@ hooks:
     outcomes:
       - when: {status: published}
         transition: {status: closed, unassign: true}
+      - when: {status: validation_pending}
+        transition: {status: open, unassign: true}
       - when: {status: delivery_outdated}
         transition: {status: blocked, unassign: true}
 

@@ -1,9 +1,15 @@
 """Build the simple workflow's Beads graph. A ticket never changes action."""
 import json
 from graphlib import TopologicalSorter
+from pathlib import PurePosixPath
 
 import briefs
 from initiative import bd, check, command, records
+
+
+def overlaps(left, right):
+    return not left or not right or any(
+        a.is_relative_to(b) or b.is_relative_to(a) for a in left for b in right)
 
 
 def ordered_units(plan, title):
@@ -16,15 +22,44 @@ def ordered_units(plan, title):
         items = plan["subtasks"]
     units = {item["key"]: item for item in items}
     check(units and len(units) == len(items), "Duplicate keys or empty plan")
-    graph = {key: list(item["depends_on"]) for key, item in units.items()}
+    providers = {}
+    for key, item in units.items():
+        for contract in item.get("provides_contracts", []):
+            check(contract not in providers, "Ambiguous contract provider: " + contract)
+            providers[contract] = key
+    graph = {}
+    for key, item in units.items():
+        deps = list(item["depends_on"])
+        for contract in item.get("requires_contracts", []):
+            check(contract in providers, "Missing contract provider: " + contract)
+            owner = providers[contract]
+            check(key != owner, "A unit cannot require its own contract")
+            if owner not in deps:
+                deps.append(owner)
+        graph[key] = deps
     order = list(TopologicalSorter(graph).static_order())
     check(set(order) == set(units), "Unknown dependency")
-    previous = {}
+    previous, ancestors = {}, {}
     for key in order:
-        repo = units[key]["repo"]
-        if repo in previous and previous[repo] not in graph[key]:
-            graph[key].append(previous[repo])
-        previous[repo] = key
+        unit = units[key]
+        paths = []
+        for raw in unit.get("write_paths", []):
+            path = PurePosixPath(raw)
+            check(not path.is_absolute() and ".." not in path.parts and str(path) == raw
+                  and not any(c in raw for c in "*?[]"), "Expected literal repository paths")
+            paths.append(path)
+        # Keep only necessary edges, including at a join after parallel work.
+        seen = set(graph[key])
+        for dep in graph[key]:
+            seen.update(ancestors[dep])
+        earlier = previous.setdefault(unit["repo"], [])
+        for dep, other in reversed(earlier):
+            if dep not in seen and overlaps(paths, other):
+                graph[key].append(dep)
+                seen.update(ancestors[dep])
+                seen.add(dep)
+        earlier.append((key, paths))
+        ancestors[key] = seen
     return [(units[key], graph[key]) for key in order]
 
 
@@ -92,10 +127,14 @@ def create_round(unit, number, blockers, previous=None, *, correction=None, firs
     tickets = Children(unit["id"])
     meta = dict(initiative=info["initiative"], repo=info["repo"], unit=unit["id"],
                 plan=info["plan"], round=number)
+    if info.get("contract_sources"):
+        meta["contract_sources"] = info["contract_sources"]
+    if info.get("write_paths"):
+        meta["write_paths"] = info["write_paths"]
     title = f'{unit["title"]} (ronda {number})'
     if correction:
         meta.update(correction=correction["id"], first_round=first_round or number)
-        request = correction["description"]
+        request = correction["description"] + "\n" + correction.get("acceptance_criteria", "")
         scope = (f"Correction requested in {correction['id']}\n{request}\n\n"
                  f"Unit context\n{info['description']}\n{acceptance(info['acceptance_criteria'])}")
         criteria = ["Verify the requested change with a test or reproducible evidence.",

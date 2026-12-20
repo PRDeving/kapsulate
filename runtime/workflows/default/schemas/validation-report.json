@@ -1,0 +1,36 @@
+{
+  "type": "object", "additionalProperties": false,
+  "required": ["verdict", "summary", "checks", "fixes"],
+  "properties": {
+    "verdict": {"type": "string", "enum": ["passed", "changes_requested", "blocked"]},
+    "summary": {"type": "string", "pattern": "\\S"},
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["repo", "commit", "kind", "command", "exit_code", "evidence"],
+        "properties": {
+          "repo": {"type": "string", "pattern": "\\S"},
+          "commit": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+          "kind": {"type": "string", "enum": ["suite", "integration"]},
+          "command": {"type": "string", "pattern": "\\S"},
+          "exit_code": {"type": "integer"},
+          "evidence": {"type": "string", "pattern": "\\S"}
+        }
+      }
+    },
+    "fixes": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["unit", "title", "description", "acceptance_criteria"],
+        "properties": {
+          "unit": {"type": "string", "pattern": "\\S"},
+          "title": {"type": "string", "pattern": "\\S"},
+          "description": {"type": "string", "pattern": "\\S"},
+          "acceptance_criteria": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "\\S"}}
+        }
+      }
+    }
+  }
+}

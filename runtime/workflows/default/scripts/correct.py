@@ -53,18 +53,45 @@ def schedule(task):
             if ("role:unit" in sibling.get("labels", []) and sibling["status"] != "closed"
                     and sibling["metadata"]["repo"] == info["repo"]):
                 pending.extend(c for c in bd("children", sibling["id"]) if "action:verify" in c.get("labels", []))
+    superseded = None
     for verification in pending:
+        if verification["status"] == "blocked" and verification in checks:
+            old = bd("show", verification["id"])[0]
+            proof = records(old["id"])["verify"]["result"]
+            check(old["parent"] == unit["id"] and not old.get("assignee")
+                  and old["metadata"]["round"] == max(c["metadata"]["round"] for c in checks
+                                                      if c["metadata"].get("correction") != task)
+                  and proof["status"] == "blocked" and not proof.get("reason")
+                  and records(old["metadata"]["review"])["review"]["result"]["verdict"] == "changes_requested"
+                  and (not meta.get("recovery") or
+                       (meta["recovery"] == old["id"] and meta["verification_revision"] == old["revision"])),
+                  "Stale or unrelated verification block")
+            superseded = old
+            continue
         if verification["status"] != "closed" and verification["metadata"].get("correction") != task:
             command("bd", "dep", "add", task, verification["id"])
             return dict(status="waiting", unit=unit["id"])
 
     # A retry may find a partially constructed round. Reuse its original number.
     last = max(c["metadata"]["round"] for c in checks if c["metadata"].get("correction") != task)
+    if meta.get("recovery") and not superseded:
+        check(any(c["metadata"].get("correction") == task for c in checks)
+              and any(c["id"] == meta["recovery"] and c["status"] == "closed" for c in checks),
+              "Recovery no longer matches an active block")
     if delivery["status"] == "closed":
         check_delivery(publication, info)
     reopen(unit)
+    # Any later correction invalidates the previously validated set of commits.
+    for sibling in siblings:
+        if "action:validate" in sibling.get("labels", []) and sibling["status"] == "closed":
+            reopen(bd("show", sibling["id"])[0])
     reopen(delivery)
+    # Create all replacement stages first. A crash must never leave the unit
+    # looking complete, and the old rejection must remain in the history.
     create_round(unit, last + 1, [task], correction=request)
+    if superseded:
+        command("bd", "update", superseded["id"], "--if-status", "blocked", "--if-assignee", "",
+                "--if-revision", str(superseded["revision"]), "--status", "closed")
     return dict(status="scheduled", unit=unit["id"])
 
 

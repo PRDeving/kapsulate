@@ -10,6 +10,7 @@
     "status": {
       "enum": [
         "published",
+        "validation_pending",
         "delivery_outdated"
       ]
     },

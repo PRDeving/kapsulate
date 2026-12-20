@@ -1,9 +1,10 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["units", "publication", "cleanup"],
+  "required": ["units", "validation", "publication", "cleanup"],
   "properties": {
     "units": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "validation": {"type": "string", "minLength": 1},
     "publication": {"type": "string", "minLength": 1},
     "cleanup": {"type": "string", "minLength": 1}
   }

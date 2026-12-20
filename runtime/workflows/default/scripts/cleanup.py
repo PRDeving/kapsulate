@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from initiative import Project, bd, records
+from integration import workspace
 from pulls import api, identity
 
 
@@ -42,8 +43,20 @@ def clean(task):
     if status != "merged":
         return status, summary
     projects = [(Project(meta["initiative"], info["repo"]), info["source_commit"]) for info in prs]
-    if any(c["id"] != task and c["status"] != "closed" for c in bd("children", meta["initiative"]) or []):
+    children = bd("children", meta["initiative"]) or []
+    if any(c["id"] != task and c["status"] != "closed" for c in children):
         return "blocked", "Active subtasks remain"
+    for unit in children:
+        info = unit.get("metadata") or {}
+        if "role:unit" not in unit.get("labels", []) or not info.get("write_paths"):
+            continue
+        project, tip = next(pair for pair in projects if pair[0].name == info["repo"])
+        work = workspace(project, dict(info, unit=unit["id"]))
+        if work.tree.exists():
+            head = work.verify()
+            if work.git("merge-base", head, tip) != head:
+                return "blocked", "Unintegrated local unit"
+            projects.append((work, head))
     for project, sha in projects:
         if project.shared:
             continue  # The original initiative owns the shared worktree.

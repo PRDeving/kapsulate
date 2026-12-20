@@ -8,6 +8,7 @@ def analysis(root):
     return (f"Analyze initiative {root['id']} and identify the required deliverables.\n\n{scope}",
             ["The plan covers the request without expanding its scope.",
              "Each unit identifies the repository, expected change and verifiable criteria.",
+             "Shared contracts have one defining unit and all consumers identify it.",
              "Dependencies are explicit, with no cycles or unknown references."])
 
 
@@ -15,11 +16,17 @@ def expansion(plan):
     return (f"Create the units from plan {plan} and a ticket for each phase in Beads.",
             ["Each planned unit appears once with its description and criteria.",
              "Development respects dependencies and the work order within each repository.",
-             "Publication waits for every unit and cleanup is deferred."])
+             "Integrated validation waits for every unit and must pass before publication."])
 
 
 def unit_scope(info):
-    return f"{info['description']}\n\nRepository: {info['repo']} · Plan: {info['plan']}"
+    paths = info.get("write_paths")
+    scope = f"\nWrite scope: {paths}" if paths else ""
+    if info.get("provides_contracts"):
+        scope += f"\nDefine and test contracts: {info['provides_contracts']}"
+    if info.get("requires_contracts"):
+        scope += f"\nConsume the approved contracts: {info['requires_contracts']}"
+    return f"{info['description']}{scope}\n\nRepository: {info['repo']} · Plan: {info['plan']}"
 
 
 def development(info, previous=None):
@@ -28,7 +35,7 @@ def development(info, previous=None):
     if previous:
         instruction = f"Review {previous} and correct the delivery without expanding the scope."
         criteria.append(f"Applicable findings from {previous} have been addressed and the new delivery verified.")
-    criteria.append("The delivery identifies the commit on the initiative branch and documents tests or blockers.")
+    criteria.append("The delivery identifies the commit on the prepared branch and documents tests or blockers.")
     return (instruction + "\n\n" + unit_scope(info), criteria)
 
 
@@ -47,9 +54,17 @@ def verification(info, development, review):
              "If changes are needed, start another round or record the blocker when the limit is reached."])
 
 
+def validation(root, units):
+    return (f"Validate the integrated initiative {root} across all units: {', '.join(units)}.",
+            ["Run the full project checks on every integrated branch and test shared contracts.",
+             "Verify the original requirements and report commands, results and exact Git revisions.",
+             "Route reproducible defects to their owning units and revalidate the entire delivery."])
+
+
 def publication(root, units):
     return (f"Publish initiative {root} after checking the approved units: {', '.join(units)}.",
             ["Each repository branch contains all approved deliveries and has no local changes.",
+             "Integrated validation passed on exactly the commits being pushed.",
              "Each repository has one PR for this initiative. Record its URL, base branch and published SHA."])
 
 

@@ -21,3 +21,20 @@ repo if several repositories are involved or the target is unknown. Use
 needs_input for missing decisions and blocked if unable to proceed. Return
 null for an unused question and [] for empty lists. Return only the plan.
 Leave code unchanged.
+
+Investigate actual write locations before splitting work. Declare write_paths
+for each unit, including tests, generated files and shared configuration.
+Use literal repository-relative files or directories, no globs. Use [] if
+the scope is uncertain. Plan independent changes concurrently. Keep explicit
+dependencies for semantic coupling, common migrations and shared resources.
+Include integration checks in the acceptance criteria of the dependent unit.
+Define compatibility requirements before implementation. Preserve behavior and
+exit codes. Require identical wording only when the contract calls for it.
+
+Identify semantic coupling before choosing parallel scopes. When independent
+units need a new or changing shared contract, plan a separate prerequisite
+unit that defines the contract, examples and executable compatibility tests.
+Declare the same stable name in its provides_contracts and in each consumer's
+requires_contracts. Include both sides even across repositories. An existing
+stable contract needs no new task. Cite its version and path in both briefs.
+Identify full build, test and integration commands for final verification.

@@ -15,6 +15,7 @@ def main():
     parser.add_argument("--task", default=os.environ.get("KAPSULATE_TASK_ID"))
     parser.add_argument("--agent")
     parser.add_argument("--hook")
+    parser.add_argument("--questions", action="store_true")
     parser.add_argument("--latest", action="store_true")
     parser.add_argument("--field")
     if mode == "execution":
@@ -23,6 +24,8 @@ def main():
     task = args.task
     if not task:
         parser.error("Missing --task ID")
+    if args.questions:
+        return list(beads.decisions(beads.decision_scope(beads.show(task))))
     if mode == "task":
         return beads.show(task)
     if mode == "children":

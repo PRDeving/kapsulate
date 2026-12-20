@@ -14,3 +14,13 @@ Never push.
 
 For human decisions use needs_input with the question in question. Read
 answers with dependencies.py. Otherwise set question to null.
+
+Group related failures by cause. Test the full affected class in the first
+review and give the developer the failing examples together. On later
+rounds, distinguish new regressions from optional improvements. Block for
+wrong behavior, missing acceptance evidence or material risks. Put optional
+wording improvements in the summary unless exact wording is contractual.
+Check all changes since the unit started, including earlier rejected rounds.
+
+Check consumers against the approved contract and its test vectors, including
+failure cases. Reject incompatible assumptions even across disjoint paths.

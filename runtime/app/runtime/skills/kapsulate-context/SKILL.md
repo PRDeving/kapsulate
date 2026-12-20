@@ -23,6 +23,19 @@ python3 /opt/kapsulate/app/runtime/skills/kapsulate-context/scripts/history.py -
 | Latest completed agent result | `results.py --agent NAME --latest` |
 | Field from a hook's latest result | `results.py --hook NAME --latest --field FIELD` |
 
+Before asking, run `task.py --questions` and `dependencies.py`. Check the
+decision, target, constraints and options even when the wording differs.
+Use an applicable answer already given. For the same unresolved decision,
+copy the existing question text and options exactly into your question
+result, including its decision_key if present. Where the schema permits,
+supply a stable decision_key built from the action, target, alternatives
+and relevant revision. For example, use git-base:api:main:<full-sha> for
+the decision to use that exact baseline instead of waiting for main.
+Omit task IDs and phrasing. Use different keys for distinct decisions.
+The runtime links this task to that question and waits for one
+answer. Include the specific target in new questions. Never reuse consent
+for a different operation, branch, environment or revision.
+
 Read `close_reason` on closed questions. For a specific delivery, look up
 its run with `execution.py` and verify status and origin before relying on
 `result`. An earlier result can coexist with a later failure. Investigate

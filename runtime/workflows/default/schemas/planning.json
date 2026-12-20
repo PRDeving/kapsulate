@@ -60,6 +60,19 @@
             "minItems": 1,
             "uniqueItems": true
           },
+          "provides_contracts": {
+            "type": "array", "uniqueItems": true,
+            "items": {"type": "string", "pattern": "^[a-z][a-z0-9._-]*$"}
+          },
+          "requires_contracts": {
+            "type": "array", "uniqueItems": true,
+            "items": {"type": "string", "pattern": "^[a-z][a-z0-9._-]*$"}
+          },
+          "write_paths": {
+            "type": "array",
+            "items": {"type": "string", "pattern": "^[^/]+(?:/[^/]+)*$"},
+            "uniqueItems": true
+          },
           "depends_on": {
             "type": "array",
             "items": {
@@ -79,6 +92,9 @@
           "description",
           "title",
           "acceptance_criteria",
+          "provides_contracts",
+          "requires_contracts",
+          "write_paths",
           "depends_on"
         ]
       }
@@ -88,6 +104,17 @@
         {
           "type": "object", "additionalProperties": false, "required": ["text", "options"],
           "properties": {
+            "text": {"type": "string", "pattern": "\\S"},
+            "options": {
+              "type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": true,
+              "items": {"type": "string", "pattern": "^\\S(?:[^\\r\\n]*\\S)?$", "maxLength": 80}
+            }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["text", "options", "decision_key"],
+          "properties": {
+            "decision_key": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{1,199}$"},
             "text": {"type": "string", "pattern": "\\S"},
             "options": {
               "type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": true,

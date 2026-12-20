@@ -17,6 +17,8 @@ with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
     import publish
     import pulls
     import initiative
+    import resolve
+    import correct
 
 
 def project(name):
@@ -135,7 +137,7 @@ class InitiativeTest(unittest.TestCase):
         self.assertEqual(children[-1]["metadata"]["review"], "2")
 
     def test_rejected_last_round_blocks_without_creating_tickets(self):
-        with patch.object(verify, "approved", return_value=(project("api"), "a"*40, False)), \
+        with patch.object(verify, "integrate"), patch.object(verify, "approved", return_value=(project("api"), "a"*40, False)), \
                 patch.object(verify, "bd", return_value=[dict(metadata={"round": verify.MAX_ROUNDS})]), \
                 patch.object(verify, "create_round") as create:
             self.assertEqual(verify.verify("v")["status"], "blocked")
@@ -146,7 +148,7 @@ class InitiativeTest(unittest.TestCase):
         change = dict(id="change", description="Show current size")
         unit = dict(id="u", title="Editor", metadata=dict(initiative="root", repo="ui", plan="plan",
                     description="Size input", acceptance_criteria=["Allow automatic size"]))
-        with patch.object(verify, "approved", return_value=(project("ui"), "a"*40, False)), \
+        with patch.object(verify, "integrate"), patch.object(verify, "approved", return_value=(project("ui"), "a"*40, False)), \
                 patch.object(verify, "bd", side_effect=[[dict(metadata=meta)], [unit], [change]]), \
                 patch.object(tickets, "Children") as children:
             self.assertEqual("corrections", verify.verify("check")["status"])
@@ -171,7 +173,8 @@ class InitiativeTest(unittest.TestCase):
         api, web = project("api"), project("web")
         deliveries = [(api, "b"*40, True), (api, "a"*40, True), (web, "a"*40, True)]
         task = {"id": "i", "title": "demo"}
-        with patch.object(publish, "candidates", return_value=["a", "b", "c"]), \
+        with patch.object(publish, "validated", return_value="passed"), \
+                patch.object(publish, "candidates", return_value=["a", "b", "c"]), \
                 patch.object(publish, "records", return_value={}), \
                 patch.object(publish, "approved", side_effect=deliveries*2), \
                 patch.object(publish, "publish", side_effect=["pr1", "pr2"]) as create:
@@ -244,3 +247,66 @@ class InitiativeTest(unittest.TestCase):
             repo.git.assert_not_called()
             github.assert_called_once()
             self.assertEqual(len(github.call_args.args), 1)
+
+    def test_parallel_scopes_keep_dependencies_and_serialize_overlaps_and_unknown_writers(self):
+        def unit(key, paths, *deps):
+            return dict(key=key, repo="app", write_paths=paths, depends_on=list(deps))
+        plan = dict(action="split", subtasks=[
+            unit("a", ["api"]), unit("b", ["panel"]), unit("c", ["api/main.go"]),
+            unit("d", ["api2"], "b"), unit("all", [], "c", "d"), unit("last", ["docs"], "all")])
+        graph = {item["key"]: set(deps) for item, deps in tickets.ordered_units(plan, "api")}
+        self.assertEqual(graph, dict(a=set(), b=set(), c={"a"}, d={"b"}, all={"c", "d"}, last={"all"}))
+        plan["subtasks"] = [unit("a", ["api"]), unit("b", ["panel"]), unit("both", [])]
+        self.assertEqual(set(tickets.ordered_units(plan, "x")[-1][1]), {"a", "b"})
+        for path in ("../outside", "/absolute", "a/*.py"):
+            with self.assertRaises(ValueError):
+                tickets.ordered_units(dict(action="split", subtasks=[unit("u", [path])]), "x")
+
+    def test_monitor_groups_fixes_and_replaces_the_exhausted_check_before_releasing_it(self):
+        report = dict(id="report", metadata=dict(blocked_task="v", blocked_at="time", checksum="hash",
+                      kapsulate_origin=dict(key="v:hash", scope=dict(monitor="blocked-tasks"))))
+        result = dict(action="fix", summary="Two related failures", question=None,
+                      fixes=[dict(title=s, description=s, acceptance_criteria=[s]) for s in ("email", "ID")])
+        failed = dict(id="v", parent="u", status="blocked", title="Verify", updated_at="time", revision=7,
+                      labels=["action:verify"], metadata=dict(initiative="root", unit="u", review="r", round=5))
+        evidence = dict(verify=dict(result=dict(status="blocked")),
+                        review=dict(result=dict(verdict="changes_requested")))
+        with patch.object(resolve, "bd", return_value=[failed]), patch.object(resolve, "records", return_value=evidence), \
+                patch.object(resolve, "Children") as children:
+            add = children.return_value.add
+            add.return_value = "change"
+            self.assertEqual("scheduled", resolve.resolve(report, result)["action"])
+            children.assert_called_once_with("u")
+            self.assertEqual(add.call_args.args[1], "action:correct")
+            self.assertEqual(add.call_args.kwargs["brief"][1], ["email", "ID"])
+            failed["updated_at"] = "new"
+            self.assertEqual("dismiss", resolve.resolve(report, result)["action"])
+            failed["updated_at"] = "time"
+            failed["metadata"]["correction"] = "earlier"
+            self.assertEqual("blocked", resolve.resolve(report, result)["action"])
+            del failed["metadata"]["correction"]
+            evidence["verify"]["result"]["reason"] = "Out of scope"
+            self.assertEqual("blocked", resolve.resolve(report, result)["action"])
+            del evidence["verify"]["result"]["reason"]
+            add.assert_called_once()
+        data = dict(change=dict(id="change", parent="u", metadata=add.call_args.args[3]),
+                    u=dict(id="u", parent="root", status="open", labels=["role:unit"],
+                           metadata=dict(repo="app", initiative="root")),
+                    root=dict(id="root", status="open", labels=["role:initiative"]),
+                    pub=dict(id="pub", status="open", labels=["action:publish"],
+                             dependencies=[dict(id="u", dependency_type="blocks")]), v=failed)
+        cleanup_task = dict(status="deferred", labels=["action:cleanup"], metadata=dict(publication="pub"))
+
+        def bd(op, key):
+            if op == "show":
+                return [data[key]]
+            return [failed] if key == "u" else [data["pub"], cleanup_task]
+        order = []
+        with patch.object(correct, "bd", bd), patch.object(correct, "records", return_value=evidence), \
+                patch.object(correct, "command", side_effect=lambda *a: order.append(a)), \
+                patch.object(correct, "create_round", side_effect=lambda *a, **kw: order.append(a)):
+            self.assertEqual(correct.schedule("change")["status"], "scheduled")
+            self.assertEqual(order[0], (data["u"], 6, ["change"]))
+            self.assertEqual(order[1][:3], ("bd", "update", "v"))
+            self.assertIn("--if-revision", order[1])
+            self.assertEqual(order[1][-1], "closed")

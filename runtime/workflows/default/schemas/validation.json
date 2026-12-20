@@ -1,0 +1,11 @@
+{
+  "type": "object", "additionalProperties": false,
+  "required": ["status", "report", "corrections", "summary"],
+  "properties": {
+    "status": {"enum": ["passed", "corrections", "blocked"]},
+    "report": {"type": "object", "required": ["verdict", "summary", "checks", "fixes"]},
+    "corrections": {"type": "array", "items": {"type": "string"}},
+    "summary": {"type": "string", "minLength": 1},
+    "attempt": {"type": "integer", "minimum": 1}
+  }
+}

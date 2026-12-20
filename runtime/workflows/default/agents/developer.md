@@ -14,3 +14,7 @@ changes before confirming the new SHA. In tests document what ran or the
 specific reason tests could not run. Containers may mount code under another
 UID. If secrets must be created or replaced, use mode 0600 from creation
 and keep them outside mounted directories.
+
+For required contracts, read the approved provider's artifacts and tests
+before editing. Use the supplied contract sources for other repositories.
+Never invent a second definition. Report incompatible contracts explicitly.

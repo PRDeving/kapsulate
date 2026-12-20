@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 import json
+import subprocess
 import sys
 
 from initiative import approved, bd
+from integration import integrate
 from tickets import create_round
 
 MAX_ROUNDS = 5
@@ -10,10 +12,15 @@ MAX_ROUNDS = 5
 
 def verify(task):
     project, commit, valid = approved(task)
-    if valid and project.verify() == commit and project.clean():
-        status = "approved"
+    meta = bd("show", task)[0]["metadata"]
+    try:
+        integrated = integrate(project, meta, commit, valid)
+    except (ValueError, subprocess.CalledProcessError) as error:
+        return dict(status="blocked", repo=project.name, source_commit=commit,
+                    reason=str(error) if isinstance(error, ValueError) else "Git integration failed")
+    if valid:
+        return dict(status="approved", repo=project.name, source_commit=commit, integrated_commit=integrated)
     else:
-        meta = bd("show", task)[0]["metadata"]
         if meta["round"] - meta.get("first_round", 1) + 1 >= MAX_ROUNDS:
             status = "blocked"
         else:

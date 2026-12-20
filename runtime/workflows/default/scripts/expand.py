@@ -16,25 +16,32 @@ def expand(task):
     order = ordered_units(plan["result"], title)
     fill_root(initiative, plan["result"])
     tickets = Children(root)
-    ids = {}
+    ids, contracts = {}, {}
     shared = dict(initiative=root, plan=meta["plan"], plan_run=plan["run_id"])
     for item, deps in order:
         key = item["key"]
-        data = dict(item, **shared)
+        data = dict(item, **shared, prerequisites=[ids[dep] for dep in deps])
+        if item.get("requires_contracts"):
+            data["contract_sources"] = {name: contracts[name] for name in item["requires_contracts"]}
         data.setdefault("description", item["title"])
         unit = tickets.add("unit-" + key, "role:unit", item["title"], data,
                            brief=(briefs.unit_scope(data), data["acceptance_criteria"]))
         ids[key] = unit
+        for name in item.get("provides_contracts", []):
+            contracts[name] = unit
         # The expand ticket prevents dispatch until the entire graph exists.
         create_round(dict(id=unit, title=item["title"], metadata=data), 1,
-                     [task, *(ids[dep] for dep in deps)])
+                     [task, *data["prerequisites"]])
     units = list(ids.values())
+    validation = tickets.add("validate", "action:validate", "Integrated validation · " + title,
+                             dict(initiative=root, expansion=task), [task, *units],
+                             brief=briefs.validation(root, units))
     publication = tickets.add("publish", "action:publish", "Publish · " + title,
-                              dict(shared, expansion=task), [task, *units], brief=briefs.publication(root, units))
+                              dict(shared, expansion=task), [task, *units, validation], brief=briefs.publication(root, units))
     cleanup = tickets.add("cleanup", "action:cleanup", "Clean up · " + title,
                           dict(shared, publication=publication), [publication], status="deferred",
                           brief=briefs.cleanup(root, publication))
-    return dict(units=units, publication=publication, cleanup=cleanup)
+    return dict(units=units, validation=validation, publication=publication, cleanup=cleanup)
 
 
 if __name__ == "__main__":

@@ -53,6 +53,17 @@
             }
           }
         },
+        {
+          "type": "object", "additionalProperties": false, "required": ["text", "options", "decision_key"],
+          "properties": {
+            "decision_key": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{1,199}$"},
+            "text": {"type": "string", "pattern": "\\S"},
+            "options": {
+              "type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": true,
+              "items": {"type": "string", "pattern": "^\\S(?:[^\\r\\n]*\\S)?$", "maxLength": 80}
+            }
+          }
+        },
         {"type": "string", "pattern": "\\S"},
         {"type": "null"}
       ]

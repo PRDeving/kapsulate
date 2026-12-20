@@ -6,6 +6,7 @@ from collections import defaultdict
 
 from initiative import approved, bd, check, records
 from pulls import publish
+from validation import validated
 
 
 def candidates(task):
@@ -24,23 +25,29 @@ def candidates(task):
 def run(task, recovery):
     projects = {}
     commits = defaultdict(set)
+    integrated = defaultdict(set)
     for verification in candidates(task["id"]):
         project, sha, valid = approved(verification)
         check(valid, "Approval expired")
         projects[project.name] = project
         commits[project.name].add(sha)
+        proof = records(verification).get("verify", {}).get("result", {})
+        integrated[project.name].add(proof.get("integrated_commit", sha))
     # Verify the entire initiative before publishing any branch.
     heads = {}
     for name, project in projects.items():
         tip = project.verify()
-        if tip not in commits[name] or not project.clean():
+        if tip not in integrated[name] or not project.clean():
             return dict(status="delivery_outdated", pulls=[], summary="Review branch for " + name)
-        for sha in commits[name]:
+        for sha in commits[name] | integrated[name]:
             project.git("merge-base", "--is-ancestor", sha, tip)
         heads[name] = tip
     prior = records(task["id"]).get("publish", {}).get("result", {})
+    status = validated(task["id"], heads)
+    if status != "passed":
+        return dict(status=status, pulls=prior.get("pulls", []), summary="Integrated validation required")
     previous = {pr["repo"]: pr for pr in prior.get("pulls", [])}
-    if prior.get("status") == "published":
+    if previous or prior.get("status") == "published":
         check(previous.keys() == projects.keys(), "Published PR list changed")
     pulls = []
     for name, project in projects.items():

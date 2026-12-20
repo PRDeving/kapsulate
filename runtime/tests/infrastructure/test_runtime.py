@@ -19,7 +19,7 @@ prompt = sys.stdin.read()
 assert "--model" in sys.argv and "kapsulate" in prompt.lower()
 task = os.environ.get("KAPSULATE_TASK_ID")
 agent = os.environ["KAPSULATE_AGENT"]
-skills = {"investigator": "kapsulate-context", "planner": "task-splitting", "developer": "development", "reviewer": "code-review",
+skills = {"validator": "kapsulate-context", "investigator": "kapsulate-context", "planner": "task-splitting", "developer": "development", "reviewer": "code-review",
           "workflow-specialist": "workflow-management", "operations": "kapsulate-context"}
 if agent not in ("task-classifier", "ticket-assistant"):
     assert "name: kapsulate-context" in prompt and "name: " + skills[agent] in prompt
@@ -104,14 +104,35 @@ elif agent == "planner":
             result.update(action="needs_input", question="Which repository?")
         else:
             result.update(action="split", subtasks=[
-                dict(key="a", repo=".", title="First", description="Scope A", acceptance_criteria=["Check A"], depends_on=[]),
-                dict(key="b", repo=".", title="Second", description="Scope B", acceptance_criteria=["Check B"], depends_on=[])])
+                dict(key="a", repo=".", title="First", description="Scope A", acceptance_criteria=["Check A"], write_paths=[], provides_contracts=[], requires_contracts=[], depends_on=[]),
+                dict(key="b", repo=".", title="Second", description="Scope B", acceptance_criteria=["Check B"], write_paths=[], provides_contracts=[], requires_contracts=[], depends_on=[])])
+elif agent == "validator":
+    prepared = json.JSONDecoder().raw_decode(prompt.split("Prepared workspace: ")[-1])[0]
+    tree, = prepared["repositories"]
+    assert git("rev-parse", "HEAD") == tree["commit"] and Path.cwd() == Path(tree["cwd"])
+    subprocess.run(["test", "-s", "result"], check=True)
+    subprocess.run(["git", "diff", "--exit-code", "HEAD"], check=True)
+    result = dict(verdict="passed", summary="Combined check passed", fixes=[],
+                  checks=[dict(repo=".", commit=tree["commit"], kind="suite", command="git diff --exit-code HEAD",
+                               exit_code=0, evidence="Clean tree"),
+                          dict(repo=".", commit=tree["commit"], kind="integration", command="test -s result",
+                               exit_code=0, evidence="Nonempty result")])
+    if (Path.home() / "fail-combined").exists() and (Path("result").read_text() != "fixed"):
+        assert not (Path.home() / "pr.json").exists()
+        result["checks"][-1].update(command="test result = fixed", exit_code=1, evidence="Wrong contents")
+        result.update(verdict="changes_requested", summary="Contents differ",
+                      fixes=[dict(unit=prepared["units"][0]["id"], title="Fix contents",
+                                  description="Write fixed", acceptance_criteria=["result contains fixed"])])
 elif agent == "developer":
     branch = git("branch", "--show-current")
     tree = Path.cwd()
     assert tree.parent == Path.home() / "worktrees" / branch.split("/")[1]
     assert branch.startswith("initiative/")
     (tree/"result").write_text(task if (Path.home() / "split").exists() else "ok")
+    if "Write fixed" in prompt:
+        assert not (Path.home() / "pr.json").exists()
+        assert not git("ls-remote", "origin", "refs/heads/" + branch)
+        (tree/"result").write_text("fixed")
     git("-C", str(tree), "add", "result")
     git("-C", str(tree), "commit", "-m", "Development")
     result = dict(repo=".", summary="Development", status="implemented", question=None,
@@ -625,6 +646,19 @@ hooks:
         self.assertEqual(publish["result"]["status"], "published")
         self.assertTrue(publish["terminal"].endswith("-check"))
 
+    def test_failed_integrated_check_corrects_then_retests_before_any_push(self):
+        (self.root / "home/fail-combined").touch()
+        task = self.call("bd", "create", "--type", "task", "--title", "Add file", "--silent")
+        self.check_pulls()
+        self.wait_for(lambda: self.cli("explain", task)["task"]["status"] == "closed")
+        runs = list(reversed(self.cli("runs")))
+        gates = [r for r in runs if r["hook"] == "validate-integration"]
+        self.assertEqual(["corrections", "passed"], [r["result"]["status"] for r in gates])
+        self.assertEqual(gates[0]["task"], gates[1]["task"])
+        self.assertEqual(1, sum(r["hook"] == "correct-unit" for r in runs))
+        self.assertEqual(1, sum(r["hook"] == "publish" for r in runs))
+        self.assertEqual("fixed", self.call("git", "show", "initiative/" + task + ":result"))
+
     def test_delivery(self):
         self.assertTrue(self.cli("status")["loaded"])
         hold = self.root / "home/hold"
@@ -671,7 +705,7 @@ hooks:
         runs = self.cli("runs")
         self.assertEqual([(r["hook"], r["status"]) for r in reversed(runs) if not r.get("monitor")],
                          [(h, "completed") for h in ("intake", "classify", "initialize-task", "plan", "expand", "develop", "review",
-                                                      "verify", "complete-unit", "publish", "confirm-merge",
+                                                      "verify", "complete-unit", "validate-integration", "publish", "confirm-merge",
                                                       "cleanup", "complete-initiative")])
         self.assertFalse(tree.exists())
         self.assertEqual(self.cli("stats", "--agent", "developer")[0]["runs"], 1)
@@ -710,7 +744,10 @@ hooks:
         self.cli("monitor", "run", "blocked-tasks", "--dry-run")
         self.assertNotIn("reported_tasks", self.wait_for(lambda: completed(3)))
         self.cli("monitor", "run", "blocked-tasks")
-        latest, = self.wait_for(lambda: completed(4))["reported_tasks"]
+        self.assertEqual([report], self.wait_for(lambda: completed(4))["reported_tasks"])
+        self.call("bd", "update", task, "--description", "The blocker changed")
+        self.cli("monitor", "run", "blocked-tasks")
+        latest, = self.wait_for(lambda: completed(5))["reported_tasks"]
         self.assertNotEqual(report, latest)
         self.cli("pause", "--hook", "plan")
         self.cli("resume", "--hook", "investigate")

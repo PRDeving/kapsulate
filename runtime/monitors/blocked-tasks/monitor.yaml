@@ -16,7 +16,7 @@ hooks:
         create_tasks:
           from: findings
           identity: key
-          duplicate: while_open
+          duplicate: ignore
           type: task
           labels:
             add: [source:blocked-tasks, kind:investigation, action:investigate, unblock]

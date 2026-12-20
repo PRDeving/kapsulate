@@ -6,10 +6,10 @@ New nodes copy the `simple` workflow from the image. Start with an unlabeled
 task such as `bd create --type task --title "Add search"`. System agents can
 also run on nodes without repositories.
 
-## The 19 hooks
+## The 20 hooks
 
 The first six [engine hooks](../app/runtime/engine.yaml) run independently
-of the thirteen hooks in the [editable template](#template-configuration).
+of the fourteen hooks in the [editable template](#template-configuration).
 Action selectors use `task.available` and `claim`. The four parent completion
 hooks use `task.children_completed` on an open parent.
 
@@ -30,6 +30,7 @@ hooks use `task.children_completed` on an open parent.
 | `review` | `action:review` | Identify the delivery and run the reviewer |
 | `verify` | `action:verify` | [Verify the delivery](../workflows/default/scripts/verify.py) or open another round |
 | `complete-unit` | All children of `role:unit` closed | [Require approval of the latest round](../workflows/default/scripts/complete.py) |
+| `validate-integration` | `action:validate` | [Test the integrated delivery and request corrections](../workflows/default/scripts/validation.py) |
 | `publish` | `action:publish` | [Publish branches and draft PRs](../workflows/default/scripts/publish.py) |
 | `confirm-merge` | `action:confirm-merge` and `source:pull-requests` | [Check origin and reactivate cleanup](../workflows/default/scripts/confirm.py) |
 | `cleanup` | `action:cleanup` | [Check GitHub and remove verified worktrees](../workflows/default/scripts/cleanup.py) |
@@ -106,20 +107,23 @@ An unclear target triggers a question. An obstacle blocks the operation with
 
 ## Questions and investigations
 
-`needs_input` creates a blocking `question` with `question`, `awaiting-human`
-and a run-specific label. Answer in the dashboard or use
-`bd close QUESTION_ID --reason "Your answer"`. [Binary questions](workflow.md#questions-and-answers)
-accept either a button choice or free text.
+Before returning `needs_input`, check `task.py --questions` and the current
+dependencies. Reuse an existing decision by copying its text and options.
+The runtime shares one blocking question in the same initiative and
+repository, including sibling fixes from one investigation. A recorded
+answer is visible through each linked task. Never transfer permission to
+another operation. Answer in the dashboard or with
+`bd close QUESTION_ID --reason "Your answer"`.
 
-Every hour `blocked-tasks` checks explicitly blocked tasks. It skips ordinary
-dependency waits, questions, `manual` and `unblock` tickets. It creates or
-reuses an open investigation per blocker with `action:investigate` and
-`unblock`. The investigator may ask for input, report an obstacle, dismiss
-the finding or propose corrections. Each confirmed fix becomes a separate
-`action:classify` task before the investigation closes. For example, fixing
-`/data/workflow/scripts/cleanup.py` goes to the specialist. Internal subtasks
-retain their assigned route. The original task stays blocked until its cause
-is resolved. The next check may reopen investigation if needed.
+Every hour `blocked-tasks` checks explicit blocks, excluding manual,
+authentication and unblock tasks. A checksum identifies the blocking state.
+Closing an investigation does not schedule another for an unchanged block.
+For a rejected final review, the investigator groups the fixes into one
+correction on the original unit. The workflow schedules the replacement
+round before closing the failed verification. The latest approval is still
+required. Another exhausted recovery, a conflict or a technical failure
+requires intervention. Independent findings outside an initiative still
+go through classification.
 
 ## Lifecycle of an initiative
 
@@ -172,14 +176,16 @@ kapsulate-100  Export orders as CSV             role:initiative
 │   ├── kapsulate-108  Develop 1               waits for 102 and 103
 │   ├── kapsulate-109  Review 1                waits for 108
 │   └── kapsulate-110  Verify 1                waits for 109
-├── kapsulate-111  Publish                     waits for 102, 103 and 107
-└── kapsulate-112  Cleanup                     deferred, depends on 111
+├── kapsulate-111  Integrated validation       waits for 102, 103 and 107
+├── kapsulate-112  Publish                     waits for 102, 103, 107 and 111
+└── kapsulate-113  Cleanup                     deferred, depends on 112
 ```
 
 Indentation shows parentage. The button waits for the entire backend unit.
-Independent repositories can progress concurrently. [Ticket creation](../workflows/default/scripts/tickets.py)
-serializes work in one repository within an initiative. Separate initiatives
-do not share that lock.
+Independent units can progress concurrently in the same repository.
+The planner declares literal repository-relative files or directories in
+`write_paths`. An empty or omitted scope waits for all prior writers.
+Overlapping scopes and explicit dependencies retain their ordering.
 
 ### What happens after the first review
 
@@ -201,7 +207,8 @@ The [complete YAML template](../workflows/default/workflow.yaml) sets six
 concurrent slots, two hours per attempt and 30 attempts per task. The developer
 gets three slots and ten attempts per ticket. The reviewer gets two slots
 and 30 minutes. The planner and investigator each get one slot and 30 minutes.
-The review hook allows five attempts per ticket. These four agents use Codex
+The validator gets one slot and the workflow timeout. The review hook allows
+five attempts per ticket. These five agents use Codex
 with `gpt-6.2-sol` by default. See also [system agent limits](runtime.md#system-agents).
 
 ```yaml
@@ -232,6 +239,13 @@ agents:
     prompt: agents/developer.md
     skills: [development]
     limits: {concurrency: 3, max_runs_per_task: 10}
+
+  validator:
+    runner: codex
+    model: gpt-6.2-sol
+    prompt: agents/validator.md
+    skills: []
+    limits: {concurrency: 1}
 
   reviewer:
     runner: codex
@@ -272,7 +286,11 @@ hooks:
     run:
       - agent: investigator
         output: schemas/investigation.json
+      - script: scripts/resolve.py
+        output: schemas/resolution.json
     outcomes:
+      - when: {action: scheduled}
+        transition: {status: closed, unassign: true}
       - when: {action: fix}
         sequence:
           - create_tasks: {from: fixes, identity: key, duplicate: ignore, type: task, labels: {add: [action:classify]}}
@@ -379,6 +397,25 @@ hooks:
       - when: {status: blocked}
         transition: {status: blocked}
 
+  - name: validate-integration
+    on: task.available
+    claim: {type: task, labels: {every: [action:validate]}}
+    run:
+      - script: scripts/validation.py
+        output: schemas/validation-context.json
+      - agent: validator
+        workspace: input
+        output: schemas/validation-report.json
+      - script: scripts/validation-result.py
+        output: schemas/validation.json
+    outcomes:
+      - when: {status: passed}
+        transition: {status: closed, unassign: true}
+      - when: {status: corrections}
+        transition: {status: open, unassign: true}
+      - when: {status: blocked}
+        transition: {status: blocked, unassign: true}
+
   - name: publish
     on: task.available
     claim: {type: task, labels: {every: [action:publish]}}
@@ -391,6 +428,8 @@ hooks:
     outcomes:
       - when: {status: published}
         transition: {status: closed, unassign: true}
+      - when: {status: validation_pending}
+        transition: {status: open, unassign: true}
       - when: {status: delivery_outdated}
         transition: {status: blocked, unassign: true}
 
@@ -436,13 +475,24 @@ hooks:
 The planner reads `parent.py`. It returns `implement` for one indivisible
 outcome or `split` for two or more. Each split unit has a `repo` relative to
 `/project` (`.` for the root), `key`, `title`, `description`,
-`acceptance_criteria` and `depends_on`. Missing decisions trigger questions.
+`acceptance_criteria`, `depends_on`, `write_paths`, `provides_contracts` and
+`requires_contracts`. Missing decisions trigger questions.
 `expand` fills empty root fields from the plan, preserving user text and
 criteria. A single unit uses the plan summary. Split units have individual
 descriptions and criteria visible in the dashboard and `bd show ID`.
 
-Expansion checks keys, references and cycles. It adds same-repository
-dependencies in topological order. Development waits for expansion. Stable
+For a new or changing interface, the planner assigns one unit to define the
+contract and its tests. For example, a provider can declare
+`provides_contracts: ["orders-api"]`. The client and implementation both
+declare `requires_contracts: ["orders-api"]`. The workflow adds a dependency
+on the provider to each consumer, including across repositories. Consumers
+receive the approved contract commit and checkout path. They may run in
+parallel after approval if no other dependencies or write conflicts remain.
+The planner identifies these relationships from the code. Existing stable
+contracts can be referenced directly in unit descriptions.
+
+Expansion rejects missing or duplicate providers, self-dependencies and cycles. It orders conflicting writers
+in topological order. Development waits for expansion. Stable
 keys permit recovery after partial creation.
 
 [Project.prepare()](../workflows/default/scripts/initiative.py) resolves
@@ -453,6 +503,14 @@ digits of the relative name's SHA-256. Git records `branch.<branch>.kapsulateBas
 The script returns `cwd`, `repo`, `source_branch`, `target_branch` and the
 common Git directory in `writable_dirs`. Reuse requires matching branch and
 repository. The primary checkout stays unchanged.
+
+Scoped units work in local `unit/<root-id>/<unit-id>` branches in sibling
+worktrees. Each development round produces one commit on its prepared
+revision. Verification checks paths and ancestry. A repository lock protects
+setup and integration. Disjoint approved commits fast-forward or merge on
+the initiative branch. Out-of-scope writes and conflicts block integration.
+Only the initiative branch is published. Cleanup checks each unit worktree
+after the PR merges.
 
 Creation uses `umask 0077`. [Permission setup](../workflows/default/scripts/worktree_permissions.py)
 keeps the initiative directory at `0700`, grants `0755` to the mount root,
@@ -472,11 +530,28 @@ reviewed run and at least one finding for `changes_requested`.
 
 Verification checks delivery, review, repository, branches, SHA, HEAD and
 working tree cleanliness. Project tests run through agents and repository CI.
-Requested changes, a mismatched approval or stale SHA trigger three new
+Requested changes or a mismatched approval trigger three new
 tickets before verification closes. The new development ticket references
 `metadata.previous_review`. Five rounds without approval block verification
 for intervention, independently of technical retries. Only the latest
 approved verification releases dependents. Publication waits for every unit.
+
+## Integrated validation
+
+After all units close, the validator runs the full project checks in each
+integrated worktree and exercises the combined behavior, including shared
+interfaces. Its report records commands, exit codes, evidence and commit IDs.
+The workflow requires successful suite evidence for every repository, at
+least one integration check and a passing verdict. Incomplete evidence or a
+technical obstacle blocks validation. The validator runs the commands. The
+workflow checks its report and the live Git state.
+
+Reproducible defects become correction requests on the original units. The
+same validation waits for their review and verification, then runs again on
+the entire delivery. Three unsuccessful correction cycles require intervention.
+A later correction reopens a completed validation. Publication and recovery
+both verify the recorded checks against all current heads. Earlier expansions
+acquire the same validation dependency when they reach publication.
 
 ## Publication and cleanup
 

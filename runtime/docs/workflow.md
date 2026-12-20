@@ -206,11 +206,15 @@ hooks:
         create_tasks:
           from: findings
           identity: key
-          duplicate: while_open
+          duplicate: ignore
           type: task
           labels:
             add: [source:blocked-tasks, kind:investigation, action:investigate, unblock]
 ```
+
+The blocked-task monitor keys findings by task ID and a checksum of the
+blocking state. With `ignore`, the same state reuses its investigation
+even after closure. A changed block can trigger a fresh investigation.
 
 The first run is due immediately. Subsequent intervals start at the previous
 launch. A hook cannot overlap itself. Only one missed check runs after a
@@ -426,16 +430,24 @@ Buttons send the position and question version. The node checks that the
 question is open and unchanged, then records the literal choice as the
 close reason without running the ticket assistant.
 
-`ask` creates a Beads `question` with optional choices, labels `question`
-and `awaiting-human` and a `question:RUN_ID` deduplication marker. It adds
-a blocking dependency before reopening and unassigning the original task.
-The work label stays in place. The run ends while the task waits.
+Before asking, use `task.py --questions` to check related decisions and
+`dependencies.py` to read answers. The default workflow accepts an optional
+`decision_key` on binary questions. Identify the specific action, target,
+revision and choices. Equal keys can link differently worded questions to
+one pending decision. Matching an answered question also requires identical
+text and choices. The scope includes the repository and originating initiative
+or shared investigation.
+
+`ask` reuses a matching question or creates a Beads `question` with optional
+choices, labels `question` and `awaiting-human` and a `question:RUN_ID` marker.
+It adds a blocking dependency before reopening and unassigning the original
+task. The work label stays in place. The run ends while the task waits.
 
 ```mermaid
 flowchart TD
     accTitle: Persistent questions
     accDescr: A recorded answer lets a new run resume work after all dependencies close.
-    A[Request input] --> B[Create question in Beads]
+    A[Request input] --> B[Find or create question in Beads]
     B --> C[Link dependency and release claim]
     C --> D[User answers and closes question]
     D --> E{Other dependencies open?}

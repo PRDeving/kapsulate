@@ -250,18 +250,79 @@ def binary_question(issue):
                 question_version=hashlib.sha256(content.encode()).hexdigest())
 
 
-def ask(task, run_id, question):
+def decision_scope(task):
+    """Sibling deliveries from one investigation share its decision context."""
+    meta = task.get("metadata") or {}
+    root = meta.get("initiative") or meta.get("split_parent") or task["id"]
+    source = show(root) if root != task["id"] else task
+    origin = (source.get("metadata") or {}).get("kapsulate_origin") or {}
+    scope = origin.get("scope") or {}
+    if scope.get("hook") == "investigate" and scope.get("task"):
+        root = scope["task"]
+    return [root, meta.get("repo")]
+
+
+def legacy_decisions():
+    # Earlier releases recorded only a blocking edge. Resolve the original
+    # requester from that edge rather than guessing from the question title.
+    owners = {}
+    for task in bd("list", "--all", "--type", "task", "--limit", 0) or []:
+        for dep in task.get("dependencies") or []:
+            if dep["type"] == "blocks":
+                owners.setdefault(dep["depends_on_id"], task)
+    return owners
+
+
+def decisions(scope):
+    legacy = None
+    for row in bd("list", "--all", "--type", "question", "--limit", 0) or []:
+        fields = row.get("metadata") or {}
+        if AWAITING_HUMAN not in row.get("labels", []):
+            continue
+        context = fields.get("decision_scope")
+        if context is None:
+            if legacy is None:
+                legacy = legacy_decisions()
+            if row["id"] not in legacy:
+                continue
+            context = decision_scope(legacy[row["id"]])
+        if context != scope:
+            continue
+        if row["status"] == "closed" and not (row.get("close_reason") or "").strip():
+            continue
+        yield dict(id=row["id"], text=fields.get("question_text") or row["title"],
+                   decision_key=fields.get("decision_key"),
+                   options=fields.get("question_options", []), answer=row.get("close_reason")
+                   if row["status"] == "closed" else None)
+
+
+def ask(task, run_id, question, *, issue=None):
     text = question if isinstance(question, str) else question["text"]
     require(text.strip(), "Empty question")
     marker = "question:" + run_id
     rows = bd("list", "--all", "--label", marker)
+    options = [] if isinstance(question, str) else question.get("options", [])
+    scope = decision_scope(issue) if issue else None
+    key = question.get("decision_key") if isinstance(question, dict) else None
+    if not rows and scope:
+        # The engine serializes outcome delivery. Recheck even if both agents
+        # started before the first question appeared in the context query.
+        for candidate in decisions(scope):
+            # A key names the exact decision including its target. A paraphrase
+            # may share a pending question, never silently reuse old consent.
+            exact = candidate["text"].strip() == text.strip() and candidate["options"] == options
+            same_key = key and candidate["decision_key"] == key
+            if (same_key and not candidate["answer"]) or (exact and candidate["decision_key"] == key):
+                rows = [candidate]
+                break
     if not rows:
-        options = [] if isinstance(question, str) else question.get("options", [])
         description = f"A decision is needed to continue {task}.\n\n{text}"
         if options:
             description += "\n\nOptions\n" + "\n".join("- " + option for option in options)
         title = short_title(text)
-        fields = {}
+        fields = {"decision_scope": scope} if scope else {}
+        if key:
+            fields["decision_key"] = key
         if title != text:
             fields["question_text"] = text
         if options:
@@ -270,7 +331,9 @@ def ask(task, run_id, question):
         rows = [bd("create", "--type", "question", "--title", title, "--description", description, *metadata,
                    "--acceptance", "Close the question with an explicit answer as the closing reason.",
                    "--labels", f"question,{AWAITING_HUMAN},{marker}")]
-    bd("dep", "add", task, rows[0]["id"], raw=True)
+    if not issue or not any(dep["id"] == rows[0]["id"] and dep.get("dependency_type") == "blocks"
+                            for dep in issue.get("dependencies", [])):
+        bd("dep", "add", task, rows[0]["id"], raw=True)
 
 
 def create_tasks(options, result, run, *, parent=None):
@@ -369,7 +432,7 @@ def apply(task_id, run_id, action, result, owner=None, guard=None, run=None):
             apply(task_id, run_id, step, result, owner, run=run)
         return ids
     elif "ask" in action:
-        ask(task_id, run_id, result[action["ask"]["from"]])
+        ask(task_id, run_id, result[action["ask"]["from"]], issue=task)
         update(show(task_id), {"status": "open", "unassign": True}, owner)
     elif "create_subtasks" in action:
         options = action["create_subtasks"]

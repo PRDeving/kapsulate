@@ -1,12 +1,13 @@
 ---
 name: development
-description: Implement and verify one unit in its initiative's shared worktree.
+description: Implement and verify one unit in its prepared worktree.
 ---
 
 1. Check the prepared `cwd`, `repo`, `source_branch` and `target_branch`
    against `pwd`, `git branch --show-current` and `git status --porcelain`.
-   Units in one repository share `initiative/<root-id>`. Preserve earlier
-   commits. Return `blocked` with a reason for unrelated changes, an
+   Work only in this checkout. Respect the prepared `write_paths` when
+   supplied. Never import another branch or fast-forward the checkout.
+   Produce exactly one commit on the prepared revision per round. Return `blocked` with a reason for unrelated changes, an
    unexpected branch or insufficient permissions.
 2. Read `acceptance_criteria` and check the unit with `parent.py`. Use
    `metadata.plan` with `results.py --task PLAN_ID --hook plan --latest`

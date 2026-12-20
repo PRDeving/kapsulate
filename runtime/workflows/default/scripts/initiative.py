@@ -105,6 +105,7 @@ class Project:
             # Keep hooks, private files and Git administration private even from a shell.
             self.git("worktree", "add", "-b", self.branch, self.tree, sha, umask=0o077)
             self.git("config", "branch." + self.branch + ".kapsulateBase", base)
+            self.git("config", "branch." + self.branch + ".kapsulateTip", sha)
         self.verify()
         if creating:
             normalize(self, apply=True)
@@ -119,11 +120,13 @@ def approved(task):
     meta = bd("show", task)[0]["metadata"]
     name = meta["repo"]
     project = Project(meta["initiative"], name)
+    from integration import workspace
+    work = workspace(project, meta)
     delivery = records(meta["development"])["develop"]
     review = records(meta["review"])["review"]["result"]
     dev = delivery["result"]
     check(dev["status"] == "implemented" and dev["repo"] == name and
-          dev["source_branch"] == project.branch and dev["target_branch"] == project.base(),
+          dev["source_branch"] == work.branch and dev["target_branch"] == project.base(),
           "Delivery does not match the initiative")
     sha = dev["source_commit"]
     valid = (review["verdict"] == "approved" and review["reviewed_run"] == delivery["run_id"]

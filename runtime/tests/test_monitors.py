@@ -120,7 +120,7 @@ class MonitorTests(unittest.TestCase):
             db.append(dict(id=str(len(db)), status="open", metadata=json.loads(args[args.index("--metadata")+1])))
             return db[-1]
 
-        args = self.hook["outcomes"][0]["create_tasks"]
+        args = dict(self.hook["outcomes"][0]["create_tasks"], duplicate="while_open")
         result = dict(findings=[dict(key=k, title=k) for k in ("a", "b")])
         run = dict(run_id="r", monitor="m", hook="h")
         with patch.object(beads, "bd", bd):
@@ -198,3 +198,16 @@ hooks:
             self.assertEqual({"finished": True}, worker.execute(self.home, request))
             self.assertEqual({"left": {"name": "left"}, "right": {"name": "right"}},
                              json.loads(invoke.call_args.args[1])["input"])
+
+    def test_block_identity_survives_reordering_and_changes_with_the_block(self):
+        import subprocess
+        def key(**fields):
+            row = dict(id="u", title="Verify", **fields)
+            output = subprocess.check_output([self.root / "scripts/prepare-tasks.py"],
+                                             input=json.dumps({"input": {"blocked": [row]}}), text=True)
+            return json.loads(output)["findings"][0]["key"]
+        original = key(labels=["two", "one"])
+        self.assertEqual(original, key(labels=["one", "two"], dependent_count=2))
+        self.assertNotEqual(original, key(labels=["one", "two"], description="New evidence"))
+        self.assertNotEqual(original, key(labels=["one", "two"], updated_at="later"))
+        self.assertEqual("ignore", self.hook["outcomes"][0]["create_tasks"]["duplicate"])

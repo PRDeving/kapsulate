@@ -548,7 +548,7 @@ agents:
                     text.replace("runner: codex", "runner: other")]:
             yaml.write_text(bad)
             self.assertTrue(self.engine.reload())
-            self.assertEqual(len(self.engine.config["hooks"]), 19)
+            self.assertEqual(len(self.engine.config["hooks"]), 20)
         yaml.write_text(text)
         self.assertFalse(self.engine.reload())
 
@@ -765,7 +765,7 @@ agents:
 
     def test_split_requires_nonempty_descriptions_and_criteria_per_unit(self):
         unit = dict(key="a", title="Search", repo=".", description="Filter by title",
-                    acceptance_criteria=["Only matching results appear"], depends_on=[])
+                    acceptance_criteria=["Only matching results appear"], write_paths=[], provides_contracts=[], requires_contracts=[], depends_on=[])
         plan = dict(title="Search", action="split", repo=".", summary="Filter and sort",
                     question=None, acceptance_criteria=["Results match the query"])
         for update in ({}, {"description": " "}, {"acceptance_criteria": []}, {"acceptance_criteria": [" "]}):
@@ -843,3 +843,55 @@ agents:
         path.write_text("runner: claude\nmodel: sonnet\n")
         self.assertEqual(e.command({"command": "agents"})[worker.SPECIALIST]["model"], "sonnet")
         self.assertFalse(e.command({"command": "status"})["specialist_error"])
+
+    def test_sibling_questions_share_a_real_blocker_and_keep_unrelated_decisions_separate(self):
+        from app.runtime import beads
+        rows, links = [], []
+        def bd(op, *args, **kwargs):
+            if op == "list":
+                return [] if "--label" in args else rows
+            if op == "create":
+                row = dict(id="q" + str(len(rows)), status="open", title=args[args.index("--title")+1],
+                           labels=["awaiting-human"], metadata=json.loads(args[args.index("--metadata")+1]))
+                rows.append(row)
+                return row
+            self.assertEqual(op, "dep")
+            links.append(args[1:])
+
+        def ask(task, root, options):
+            issue = dict(id=task, metadata=dict(initiative=root, repo="app"))
+            beads.ask(task, task, dict(text="Which target for BFF?", options=options), issue=issue)
+
+        with patch.object(beads, "bd", bd), patch.object(beads, "show", return_value={}):
+            ask("a", "root", ["A", "B"])
+            ask("b", "root", ["A", "B"])
+            rows[0].update(status="closed", close_reason="A")
+            ask("c", "root", ["A", "B"])
+            ask("d", "other", ["A", "B"])
+            ask("e", "root", ["A", "C"])
+        self.assertEqual(links, [("a", "q0"), ("b", "q0"), ("c", "q0"), ("d", "q1"), ("e", "q2")])
+
+    def test_same_target_and_decision_key_link_concurrent_paraphrases_to_one_question(self):
+        from app.runtime import beads
+        existing = dict(id="decision", title="Wait for main or use the reviewed baseline?",
+                        status="open", labels=["awaiting-human"],
+                        metadata=dict(decision_scope=["investigation", "app"],
+                                      question_options=["Wait", "Advance"],
+                                      decision_key="git-base:app:main:abcdef"))
+        source = dict(metadata=dict(kapsulate_origin=dict(scope=dict(hook="investigate", task="investigation"))))
+        issue = dict(id="dev", metadata=dict(initiative="second", repo="app"))
+        question = dict(text="Use the BFF commit now?", options=["Advance", "Wait"],
+                        decision_key="git-base:app:main:abcdef")
+        with patch.object(beads, "show", return_value=source), patch.object(beads, "bd") as bd:
+            bd.side_effect = [[], [existing], None]
+            beads.ask("dev", "run", question, issue=issue)
+            bd.assert_called_with("dep", "add", "dev", "decision", raw=True)
+            self.assertFalse(any(call.args[0] == "create" for call in bd.call_args_list))
+
+    def test_questions_from_before_decision_scopes_are_found_by_dependency(self):
+        from app.runtime import beads
+        old = dict(id="old", title="What baseline?", labels=["awaiting-human"], status="closed", close_reason="main")
+        dev = dict(id="dev", metadata=dict(initiative="root", repo="app"),
+                   dependencies=[dict(type="blocks", depends_on_id="old")])
+        with patch.object(beads, "bd", side_effect=[[old], [dev]]), patch.object(beads, "show", return_value={}):
+            self.assertEqual([q["answer"] for q in beads.decisions(["root", "app"])], ["main"])
