@@ -1,5 +1,11 @@
 # Link a host to Kapsulate Cloud
 
+The [development manifest](../manifest.yml) targets a dashboard running
+on the same machine. Its detached Ed25519 [signature](../manifest.yml.sig)
+covers the exact file bytes, including the final newline. Only development
+agents configured for local pairing use this file. Release binaries do not
+contact a local dashboard.
+
 Local operation requires no account. A build configured for Cloud can
 download a separate proprietary Linux agent when you run
 
