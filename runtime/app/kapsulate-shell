@@ -1,0 +1,19 @@
+#!/bin/bash
+set -e
+if [[ ! -r /run/kapsulate/environment ]]; then
+    printf '%s\n' 'Kapsulate runtime environment is unavailable. Wait for service startup or inspect its logs.' >&2
+    exit 1
+fi
+source /etc/kapsulate/session-env
+if [[ ${1-} == --exec ]]; then
+    shift
+    exec "$@"
+fi
+# Herdr's remote default is the user's home. Keep explicit worktree locations.
+if [[ $PWD == "$HOME" ]]; then
+    cd "${KAPSULATE_CWD:-/project}"
+fi
+if [[ $# -eq 0 ]]; then
+    exec /bin/bash --noprofile --rcfile /etc/kapsulate/bashrc -i
+fi
+exec /bin/bash --noprofile --norc "$@"

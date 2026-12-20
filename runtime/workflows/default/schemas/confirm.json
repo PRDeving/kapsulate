@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "cleanup"],
+  "properties": {
+    "status": {"enum": ["released", "stale"]},
+    "cleanup": {"type": "string", "minLength": 1}
+  }
+}

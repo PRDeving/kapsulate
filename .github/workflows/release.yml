@@ -1,0 +1,120 @@
+name: Kapsulate release
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [closed]
+    branches: [main]
+    paths:
+      - 'kapsulate-cli/**/*.go'
+      - 'kapsulated/**/*.go'
+      - 'internal/**/*.go'
+      - 'pkg/**/*.go'
+      - 'install.sh'
+      - '!**/*_test.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Makefile'
+
+permissions:
+  contents: read
+
+jobs:
+  manual-ci:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/checks.yml
+
+  verify-ci:
+    needs: manual-ci
+    if: >-
+      !cancelled() && (needs.manual-ci.result == 'success' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.merged == true))
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      sha: ${{ steps.version.outputs.sha }}
+      runtime: ${{ steps.version.outputs.runtime }}
+    steps:
+      - name: Require successful CI for this PR and its final revision
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/checks.yml/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100" |
+            jq -se --arg title "CI for PR #$PR" '
+              [.[].workflow_runs[] | select(.display_title == $title)]
+              | max_by(.run_number) | .conclusion == "success"
+            ' || { echo "::error::Missing or unsuccessful CI for PR #$PR at $HEAD_SHA"; exit 1; }
+
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          persist-credentials: false
+      - name: Read the runtime pinned by this host
+        id: version
+        run: |
+          version=$(awk -F'"' '/^[[:space:]]*runtimeVersion[[:space:]]*=/ {print $2}' kapsulated/provider/qemu/image.go)
+          [[ $version =~ ^runtime-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Invalid runtimeVersion"; exit 1; }
+          echo "runtime=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  runtime:
+    needs: verify-ci
+    if: "!cancelled() && needs.verify-ci.result == 'success'"
+    permissions:
+      contents: write
+    uses: ./.github/workflows/runtime.yml
+    with:
+      version: ${{ needs.verify-ci.outputs.runtime }}
+      sha: ${{ needs.verify-ci.outputs.sha }}
+
+  publish:
+    needs: [verify-ci, runtime]
+    if: >-
+      !cancelled() && needs.verify-ci.result == 'success' && needs.runtime.result == 'success' &&
+      needs.runtime.outputs.verified == needs.verify-ci.outputs.runtime && needs.runtime.outputs.verified != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: kapsulate-release
+    env:
+      RELEASE_SHA: ${{ needs.verify-ci.outputs.sha }}
+      TAG: v0.1.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+      - name: Build Linux amd64 binaries from the verified commit
+        env:
+          AGENT_ORIGIN: ${{ vars.AGENT_ORIGIN }}
+          AGENT_PUBLIC_KEY: ${{ vars.AGENT_PUBLIC_KEY }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          make release
+          cd dist
+          sha256sum --check SHA256SUMS
+      - name: Publish both binaries, installer and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" --json isDraft --jq '.isDraft' | grep -qx false; then
+            echo "Release $TAG already published"
+            exit 0
+          fi
+          latest=true
+          current=$(gh release list --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
+          if [[ $current =~ ^v0\.1\.([0-9]+)$ ]] && (( BASH_REMATCH[1] > GITHUB_RUN_NUMBER )); then
+            latest=false
+          fi
+          gh release create "$TAG" --target "$RELEASE_SHA" --latest="$latest" --generate-notes \
+            dist/install.sh dist/SHA256SUMS dist/{kapsulate,kapsulated}-linux-amd64 dist/licenses.tar.gz{,.sha256}

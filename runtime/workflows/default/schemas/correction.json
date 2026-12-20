@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "unit"],
+  "properties": {
+    "status": {"enum": ["scheduled", "waiting"]},
+    "unit": {"type": "string", "minLength": 1}
+  }
+}

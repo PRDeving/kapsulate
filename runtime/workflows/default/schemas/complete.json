@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "evidence"],
+  "properties": {
+    "status": {"enum": ["accepted", "blocked"]},
+    "evidence": {"type": ["string", "null"]}
+  }
+}

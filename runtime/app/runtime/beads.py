@@ -1,0 +1,359 @@
+"""The only writer of automatic task changes. Never edit Dolt directly."""
+import hashlib
+import json
+import tempfile
+from contextlib import ExitStack
+from datetime import datetime, timedelta, timezone
+import subprocess
+from graphlib import TopologicalSorter
+
+from .config import change, matches, require, valid, seconds
+
+TITLE_BYTES = 500  # Beads 1.4 counts UTF-8 bytes, including the ellipsis.
+AWAITING_HUMAN = "awaiting-human"
+
+
+def short_title(text):
+    require(isinstance(text, str) and text.strip(), "Empty title")
+    if len(text.encode()) <= TITLE_BYTES:
+        return text
+    first = text.strip().splitlines()[0]
+    prefix = first.encode()[:TITLE_BYTES - len("…".encode())]
+    return prefix.decode(errors="ignore").rstrip() + "…"
+
+
+def task_text_args(item):
+    title = short_title(item["title"])
+    description = item.get("description", "")
+    if title != item["title"] and item["title"] not in description:
+        description = item["title"] + ("\n\n" + description if description else "")
+    return ["--title", title, "--description", description]
+
+
+class Stale(Exception):
+    """The owner or revision changed. Do not retry the transition."""
+
+
+def bd(*args, actor="kapsulate-runtime", raw=False, stdin=None):
+    cmd = ["bd", "--actor", actor, *map(str, args)]
+    if not raw:
+        cmd.append("--json")
+    # Linux limits individual argv entries. Move bulky Beads fields to native
+    # file inputs, without shortening the task or the agent's result.
+    with ExitStack() as stack:
+        for index in range(4, len(cmd)):
+            value = cmd[index]
+            if len(value.encode()) < 64 * 1024:
+                continue
+            flag = cmd[index - 1]
+            if args[0] in ("create", "update") and flag == "--description":
+                cmd[index - 1:index + 1] = ["--body-file", "-"]
+                stdin = value
+            elif args[0] in ("create", "update") and flag == "--metadata":
+                source = stack.enter_context(tempfile.NamedTemporaryFile(mode="w", encoding="utf-8"))
+                source.write(value)
+                source.flush()
+                cmd[index] = "@" + source.name
+        p = subprocess.run(cmd, input=stdin, text=True, capture_output=True, timeout=45)
+    if p.returncode == 13:
+        raise Stale(p.stderr)
+    if p.returncode:
+        raise RuntimeError(f"bd {args[0]}: {p.stderr or p.stdout}")
+    return p.stdout.strip() if raw else json.loads(p.stdout or "null")
+
+
+def setup():
+    bd("config", "set", "events-journal", "true", raw=True)
+    old = bd("config", "get", "types.custom", raw=True)
+    types = [] if "(not set)" in old else old.split(",")
+    if "question" not in types:
+        bd("config", "set", "types.custom", ",".join(types + ["question"]), raw=True)
+
+
+def events(cursor):
+    data = bd("events", "tail", "--since", cursor, "--limit", 200, "--json", raw=True)
+    return [json.loads(line) for line in data.splitlines()]
+
+
+def show(task):
+    return bd("show", task)[0]
+
+
+def history(task):
+    records = []
+    for comment in bd("comments", task) or []:
+        try:
+            record = json.loads(comment["text"])
+        except (ValueError, KeyError):
+            continue
+        if (isinstance(record, dict) and record.get("kapsulate") == 1
+                and record.get("run_id") == comment.get("author") and record.get("status")):
+            records.append(record)
+    return records
+
+
+def add_comment(task, text, actor, *, raw=False):
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as source:
+        source.write(text)
+        source.flush()
+        return bd("comments", "add", task, "--file", source.name, actor=actor, raw=raw)
+
+
+def publish(task, record):
+    if any(item["run_id"] == record["run_id"] and item["status"] == record["status"]
+           for item in history(task)):
+        return
+    add_comment(task, json.dumps(dict(record, kapsulate=1), ensure_ascii=False),
+       actor=record["run_id"], raw=True)
+
+
+def ready(selector, owner=None):
+    args = ["ready", "--limit", 0]
+    for key in ("type", "priority", "sort"):
+        if key in selector:
+            args.extend(["--" + key, selector[key]])
+    for key, flag in (("every", "--label"), ("none", "--exclude-label"), ("any", "--label-any")):
+        for label in selector.get("labels", {}).get(key, []):
+            args.extend([flag, label])
+    if owner:
+        return bd(*args, "--claim", actor=owner) or []
+    return bd(*args, "--unassigned") or []
+
+
+def questions(task):
+    for dep in task.get("dependencies", []):
+        if dep.get("issue_type") == "question" and dep.get("dependency_type") == "blocks":
+            yield show(dep["id"])
+
+
+def unanswered(task):
+    return any(q["status"] != "closed" or not q.get("close_reason", "").strip() for q in questions(task))
+
+
+def answers(task):
+    return [dict(question=(q.get("metadata") or {}).get("question_text", q["title"]),
+                 answer=q["close_reason"]) for q in questions(task)
+            if q["status"] == "closed" and q.get("close_reason")]
+
+
+def claim(selector, owner, candidates):
+    # Filters not expressible in bd ready (e.g. count) need a named reservation.
+    use_id = "count" in selector.get("labels", {}) or any(not valid(t.get("labels", [])) for t in candidates)
+    if use_id:
+        for task in candidates:
+            if matches(selector, task) and not unanswered(show(task["id"])):
+                bd("update", task["id"], "--claim", actor=owner, raw=True)
+                return show(task["id"])
+        return None
+    rows = ready(selector, owner)
+    return show(rows[0]["id"]) if rows else None
+
+
+def update(task, transition, owner=None):
+    assignee = task.get("assignee", "")
+    if owner and (assignee != owner or task["status"] != "in_progress"):
+        raise Stale(task["id"])
+    args = ["update", task["id"], "--if-status", task["status"], "--if-assignee", assignee,
+            "--if-revision", task["revision"]]
+    if "status" in transition:
+        args.extend(["--status", transition["status"]])
+    if "defer" in transition:
+        until = datetime.now(timezone.utc) + timedelta(seconds=seconds(transition["defer"]))
+        args.extend(["--defer", until.isoformat(timespec="seconds")])
+    if transition.get("unassign"):
+        args.extend(["--assignee", ""])
+    before = set(task.get("labels", []))
+    after = set(change(before, transition.get("labels", {})))
+    require(valid(after), f"Duplicate prefixes: {after}")
+    for value in before - after:
+        args.extend(["--remove-label", value])
+    for value in after - before:
+        args.extend(["--add-label", value])
+    if len(args) > 8:
+        # bd 1.4 requires a field mutation for CAS, even on a labels-only change.
+        if "status" not in transition and not transition.get("unassign"):
+            args.extend(["--status", task["status"]])
+        bd(*args, actor=owner or "kapsulate-runtime", raw=True)
+
+
+def acceptance_args(item):
+    """Expose structured criteria through Beads' native text field."""
+    if "acceptance_criteria" not in item:
+        return []
+    value = item["acceptance_criteria"]
+    if isinstance(value, list):
+        require(all(isinstance(line, str) and line.strip() for line in value), "Empty criterion")
+        value = "\n".join("- " + line.strip() for line in value)
+    require(isinstance(value, str) and value.strip(), "Invalid acceptance criteria")
+    return ["--acceptance", value.strip()]
+
+
+def split(task, run_id, children, options):
+    by_key = {child["key"]: child for child in children}
+    graph = {key: list(item.get("depends_on", [])) for key, item in by_key.items()}
+    require(bool(children) and len(by_key) == len(children), "Invalid subtask keys")
+    order = list(TopologicalSorter(graph).static_order())
+    require(set(order) == set(by_key), "Unknown dependency")
+    if "serial_by" in options:
+        previous = {}
+        for key in order:
+            group = by_key[key][options["serial_by"]]
+            require(isinstance(group, str) and group.strip(), "Empty execution group")
+            if group in previous and previous[group] not in graph[key]:
+                graph[key].append(previous[group])
+            previous[group] = key
+    ids = {}
+    for item in children:
+        acceptance_args(item)
+    for child in bd("children", task) or []:
+        meta = child.get("metadata") or {}
+        if meta.get("split_run") == run_id:
+            ids[meta["key"]] = child["id"]
+    for key in order:
+        if key in ids:
+            continue
+        item = by_key[key]
+        meta = dict(item, split_run=run_id, split_parent=task)
+        args = ["create", "--parent", task, "--no-inherit-labels", "--type", options.get("type", "task"),
+                "--status", "blocked", *task_text_args(item),
+                "--metadata", json.dumps(meta), *acceptance_args(item)]
+        for dep in graph[key]:
+            args.extend(["--deps", ids[dep]])
+        for label in change([], options.get("labels", {})):
+            args.extend(["--labels", label])
+        ids[key] = bd(*args)["id"]
+    for key in order:
+        child = show(ids[key])
+        if child["status"] == "blocked" and not child.get("assignee"):
+            update(child, {"status": "open"})
+    return [ids[key] for key in order]
+
+
+def binary_question(issue):
+    """Expose only the choices and bind each click to the question as displayed."""
+    if issue.get("issue_type") != "question" or issue.get("status") in (None, "closed"):
+        return {}
+    metadata = issue.get("metadata")
+    if not isinstance(metadata, dict):
+        return {}
+    options = metadata.get("question_options")
+    if not (isinstance(options, list) and len(options) == 2 and
+            all(isinstance(s, str) and 0 < len(s) <= 80 and s == s.strip() and s.isprintable() for s in options)
+            and options[0].casefold() != options[1].casefold()):
+        return {}
+    text = metadata.get("question_text") or issue.get("title")
+    if not isinstance(text, str) or not text.strip():
+        return {}
+    content = json.dumps([issue.get("title"), text, issue.get("description"), issue.get("updated_at"), options])
+    return dict(question_text=text, question_options=options,
+                question_version=hashlib.sha256(content.encode()).hexdigest())
+
+
+def ask(task, run_id, question):
+    text = question if isinstance(question, str) else question["text"]
+    require(text.strip(), "Empty question")
+    marker = "question:" + run_id
+    rows = bd("list", "--all", "--label", marker)
+    if not rows:
+        options = [] if isinstance(question, str) else question.get("options", [])
+        description = f"A decision is needed to continue {task}.\n\n{text}"
+        if options:
+            description += "\n\nOptions\n" + "\n".join("- " + option for option in options)
+        title = short_title(text)
+        fields = {}
+        if title != text:
+            fields["question_text"] = text
+        if options:
+            fields["question_options"] = options
+        metadata = ["--metadata", json.dumps(fields, ensure_ascii=False)] if fields else []
+        rows = [bd("create", "--type", "question", "--title", title, "--description", description, *metadata,
+                   "--acceptance", "Close the question with an explicit answer as the closing reason.",
+                   "--labels", f"question,{AWAITING_HUMAN},{marker}")]
+    bd("dep", "add", task, rows[0]["id"], raw=True)
+
+
+def create_tasks(options, result, run, *, parent=None):
+    """Deduplicate at delivery, including a replay after a partial Beads write."""
+    items = result[options["from"]]
+    require(isinstance(items, list), "create_tasks requires a list")
+    if not items:
+        return []
+    identity = options["identity"]
+    keys = set()
+    for item in items:
+        require(isinstance(item, dict) and isinstance(item.get(identity), str) and item[identity].strip()
+                and item[identity] not in keys, "Missing or duplicate identity in create_tasks")
+        keys.add(item[identity])
+        require(isinstance(item.get("title"), str) and item["title"].strip()
+                and isinstance(item.get("description", ""), str) and isinstance(item.get("metadata", {}), dict),
+                "Invalid task proposal")
+        acceptance_args(item)
+        if "priority" in item:
+            require(type(item["priority"]) is int and 0 <= item["priority"] <= 4, "Invalid priority")
+    scope = dict(monitor=run.get("monitor"), hook=run["hook"], task=run.get("task"))
+    policy = options.get("duplicate", "while_open")
+    existing = {}
+    for row in bd("list", "--all", "--limit", 0) or []:
+        origin = (row.get("metadata") or {}).get("kapsulate_origin")
+        if not isinstance(origin, dict) or origin.get("scope") != scope:
+            continue
+        if (origin.get("run") == run["run_id"] or policy == "ignore"
+                or policy == "while_open" and row["status"] != "closed"):
+            existing[origin["key"]] = row["id"]
+    ids = []
+    for item in items:
+        key = item[identity]
+        if key not in existing:
+            origin = dict(scope=scope, key=key, run=run["run_id"])
+            meta = dict(item.get("metadata", {}), kapsulate_origin=origin)
+            args = ["create", "--type", options.get("type", "task"), *task_text_args(item),
+                    "--metadata", json.dumps(meta), *acceptance_args(item)]
+            if parent:
+                args.extend(["--parent", parent, "--no-inherit-labels"])
+            priority = options.get("priority", item.get("priority"))
+            if priority is not None:
+                args.extend(["--priority", priority])
+            for label in change([], options.get("labels", {})):
+                args.extend(["--labels", label])
+            existing[key] = bd(*args)["id"]
+        ids.append(existing[key])
+    return ids
+
+
+def apply(task_id, run_id, action, result, owner=None, guard=None, run=None):
+    task = show(task_id) if task_id else None
+    if owner and (task.get("assignee") != owner or task["status"] != "in_progress"):
+        raise Stale(task_id)
+    if task and guard and not matches(guard, task):
+        raise Stale(task_id)
+    if "create_tasks" in action:
+        return create_tasks(action["create_tasks"], result, run)
+    if "noop" in action or "notify" in action:  # The engine commits notifications with the run.
+        return []
+    if "sequence" in action:
+        ids = []
+        # Keep the reservation until the dependent writes have succeeded.
+        transitions = [step for step in action["sequence"] if "transition" in step]
+        for step in action["sequence"]:
+            if "transition" not in step:
+                ids.extend(apply(task_id, run_id, step, result, owner, run=run) or [])
+        for step in transitions:
+            apply(task_id, run_id, step, result, owner, run=run)
+        return ids
+    elif "ask" in action:
+        ask(task_id, run_id, result[action["ask"]["from"]])
+        update(show(task_id), {"status": "open", "unassign": True}, owner)
+    elif "create_subtasks" in action:
+        options = action["create_subtasks"]
+        if options["from"] == "$task":
+            # Delegate the actual request, never a command rewritten by the classifier.
+            child = dict(key="request", title=task["title"], description=task.get("description") or task["title"])
+            if task.get("acceptance_criteria"):
+                child["acceptance_criteria"] = task["acceptance_criteria"]
+            clarifications = answers(task)
+            if clarifications:
+                child["description"] += "\n\nUser clarifications\n" + json.dumps(clarifications, ensure_ascii=False)
+            return split(task_id, run_id, [child], options)
+        return split(task_id, run_id, result[options["from"]], options)
+    else:
+        update(task, action["transition"], owner)

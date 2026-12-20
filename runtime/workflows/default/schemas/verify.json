@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "repo", "source_commit"],
+  "properties": {
+    "status": {"enum": ["approved", "corrections", "blocked"]},
+    "repo": {"type": "string", "minLength": 1},
+    "source_commit": {"type": "string", "pattern": "^[a-f0-9]{40}([0-9a-f]{24})?$"}
+  }
+}

@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# Exercises the installer, CLI and daemon without the SaaS, KVM or a systemd session.
+set -euo pipefail
+src=$(realpath "${1:-build/kapsulate}")
+installer=$(realpath "$(dirname "$0")/../install.sh")
+fixture=$(mktemp -d)
+export HOME="$fixture" KAPSULATE_HOME="$fixture/state"
+export KAPSULATE_INSTALL_DIR="$HOME/.local/bin" XDG_CONFIG_HOME="$HOME/.config"
+cli="$KAPSULATE_INSTALL_DIR/kapsulate"
+mkdir "$fixture/project" "$fixture/empty-path"
+cd "$fixture/project"
+cleanup() {
+    if [[ -x $cli ]]; then "$cli" host uninstall; fi
+    rm -rf -- "$fixture"
+}
+trap cleanup EXIT
+# Exercise the installer without requiring KVM or ever calling real sudo.
+tools="$fixture/tools"
+mkdir "$tools"
+export PATH="$tools:$PATH"
+for name in apt-get qemu-img genisoimage ssh ssh-keygen; do
+    ln -s /bin/true "$tools/$name"
+done
+cat > "$tools/virtiofsd" <<'SCRIPT'
+#!/bin/bash
+echo '--translate-uid --translate-gid'
+SCRIPT
+cat > "$tools/qemu-system-x86_64" <<'SCRIPT'
+#!/bin/bash
+[[ $* == *accel=kvm* && ! -e $HOME/no-kvm ]] && read -r line && [[ $line == quit ]]
+SCRIPT
+cat > "$tools/sudo" <<'SCRIPT'
+#!/bin/bash
+echo "$*" >>"$HOME/apt-log"
+if [[ $* == "-- apt-get install -y --no-remove qemu-utils" ]]; then
+    /bin/ln -s /bin/true "$HOME/tools/qemu-img"
+fi
+SCRIPT
+chmod +x "$tools"/{sudo,qemu-system-x86_64,virtiofsd}
+"$installer" --check --standalone
+test ! -e "$KAPSULATE_INSTALL_DIR"
+test ! -e "$HOME/apt-log"
+# Remove qemu-img even when installed on the actual build machine.
+for tool in bash uname timeout sha256sum cmp flock; do
+    ln -s "$(command -v "$tool")" "$tools/$tool"
+done
+unlink "$tools/qemu-img"
+if PATH="$tools" "$installer" --local "$src" --standalone --check; then exit 1; fi
+test ! -e "$HOME/apt-log"
+touch "$HOME/no-kvm"
+if PATH="$tools" "$installer" --local "$src" --standalone 2>error; then exit 1; fi
+grep -i kvm error
+grep -Fx -- '-- apt-get install -y --no-remove qemu-utils' "$HOME/apt-log"
+test ! -e "$KAPSULATE_INSTALL_DIR"
+unlink "$HOME/no-kvm"
+
+# Pipe the script through Bash, serving the release files offline.
+mkdir "$fixture/release"
+test -f "${src}d"
+test ! "$src" -ef "${src}d"
+for name in kapsulate kapsulated; do
+    cp "$(dirname "$src")/$name" "$fixture/release/$name-linux-amd64"
+done
+(cd "$fixture/release" && sha256sum kapsulate-linux-amd64 kapsulated-linux-amd64 > SHA256SUMS)
+wget() {
+    [[ $1 == -q && $2 == -O && $4 == https://example.invalid/release/* ]] || return 1
+    cp "$HOME/release/${4##*/}" "$3"
+}
+export -f wget
+export KAPSULATE_RELEASE_URL=https://example.invalid/release
+bash -s -- --standalone < "$installer"
+check_pair() {
+    test ! -L "$cli"
+    test ! -L "${cli}d"
+    test ! "$cli" -ef "${cli}d"
+    cmp "$src" "$cli"
+    cmp "${src}d" "${cli}d"
+    (cd "$KAPSULATE_INSTALL_DIR" && sha256sum --check .kapsulate.sha256)
+    "$cli" host status | grep running
+}
+check_pair
+test "$("$cli" node list --json)" = "[]"
+touch "$HOME/no-kvm"
+if "$installer" --local "$src" --standalone; then exit 1; fi
+check_pair
+unlink "$HOME/no-kvm"
+# A stopped node can still be inspected while its serial log is being followed.
+uuid=320f82fc-4ed1-4a46-9644-1830e4b58789
+project=node-${uuid//-/}
+state="$KAPSULATE_HOME/$project/host"
+mkdir -p "$state"
+printf '{"uuid":"%s","project":"%s","mode":"empty","provider":"qemu","resources":{"cpu":2,"ram_mib":2048,"storage_mib":32768}}\n' \
+    "$uuid" "$project" > "$state/launcher.json"
+printf 'old\nfirst\n' > "$state/console.log"
+"$cli" node logs "$uuid" -n 1 --follow > "$fixture/followed" &
+follower=$!
+wait_for_line() {
+    for ((attempt=0; attempt<100; attempt++)); do
+        if grep -Fqx "$1" "$fixture/followed"; then return 0; fi
+        sleep 0.05
+    done
+    return 1
+}
+wait_for_line first
+timeout 5 "$cli" node status "$uuid" --json | grep -F '"state":"stopped"'
+test "$("$cli" node services "$uuid" --json)" = "null"
+"$cli" node list | grep -E '0/2048 +-/32768'
+"$cli" node list --json | grep -F '"usage":{"ram_mib":0,"storage_mib":null}'
+echo second >> "$state/console.log"
+wait_for_line second
+kill "$follower"
+wait "$follower" || test "$?" -eq 143
+sleep 0.5
+echo after >> "$state/console.log"
+sleep 0.5
+printf 'first\nsecond\n' | cmp - "$fixture/followed"
+
+# Changing argv[0] must not select the other entry point.
+bash -c 'exec -a kapsulated "$1" --help' _ "$cli" | grep -F 'kapsulate node create'
+if bash -c 'exec -a kapsulate "$1" node create' _ "${cli}d" 2>error; then exit 1; fi
+grep -F 'Usage: kapsulated' error
+for name in kapsulate kapsulated; do
+    printf 'corrupt' >> "$fixture/release/$name-linux-amd64"
+    if bash -s -- --standalone < "$installer"; then exit 1; fi
+    check_pair
+    cp "$(dirname "$src")/$name" "$fixture/release/$name-linux-amd64"
+done
+# Missing daemon, followed by a failed update with two different files.
+mkdir candidate
+printf '#!/bin/sh\nexit 1\n' > candidate/kapsulate
+if "$installer" --local candidate/kapsulate --standalone; then exit 1; fi
+cp candidate/kapsulate candidate/kapsulated
+if "$installer" --local candidate/kapsulate --standalone; then exit 1; fi
+check_pair
+# Local update and failed mode switch.
+"$installer" --local "$src" --standalone
+if "$installer" --local "$src"; then exit 1; fi
+check_pair
+if "$cli" host install 2>/dev/null; then exit 1; fi
+if "$cli" system start 2>/dev/null; then exit 1; fi
+if "$cli" host serve 2>/dev/null; then exit 1; fi
+"$cli" host status | grep 'running'
+test -S "$KAPSULATE_HOME/.services/host.sock"
+test ! -e "$KAPSULATE_HOME/.delegation"
+"$cli" host stop
+"$cli" host status | grep stopped
+expect_daemon_error() {
+    local hint=$1
+    shift
+    if "$cli" "$@" </dev/null >output 2>error; then exit 1; fi
+    test ! -s output
+    grep -F kapsulated error | grep -F "$hint"
+    if grep -Eq 'unixpacket|host\.sock|dial unix' error; then exit 1; fi
+}
+expect_daemon_error 'kapsulate host start' node list --json
+expect_daemon_error 'kapsulate host start' node start .
+expect_daemon_error 'kapsulate host start' host register
+expect_daemon_error 'kapsulate host start' host unregister
+if "$cli" node resize . 2>error; then exit 1; fi
+grep -F 'specify at least one' error
+PATH="$fixture/empty-path" "$cli" host start
+if "$cli" node start . --host test-cli; then exit 1; fi
+if "$cli" node start . 2>error; then exit 1; fi
+grep -i 'not registered' error || { cat error; exit 1; }
+if "$cli" node create --cpu=3 --ram 2G --storage 11G 2>error; then exit 1; fi
+grep -F -- '--storage requires at least 12 GiB' error || { cat error; exit 1; }
+if "$cli" node destroy --all; then exit 1; fi
+"$cli" host uninstall
+"$cli" host status | grep 'not installed'
+expect_daemon_error 'install.sh' node status .
+expect_daemon_error 'install.sh' host unregister

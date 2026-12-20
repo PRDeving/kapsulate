@@ -1,0 +1,116 @@
+syntax = "proto3";
+
+package kapsulate.v1;
+option go_package = "github.com/PRDeving/kapsulate/pkg/nodegateway/rpc";
+
+import "opentelemetry/proto/collector/metrics/v1/metrics_service.proto";
+
+// The first publication on each connection carries the handshake. Its UUID
+// identifies this attempt. Each event retains its sequence across retries.
+service Events {
+  rpc Publish(Publication) returns (Receipt);
+}
+message Publication {
+  string id = 1;
+  oneof payload {
+    Handshake handshake = 2;
+    Batch batch = 3;
+  }
+}
+message Handshake {
+  bytes public_key = 1;
+  string token = 2; // initial registration only
+  string tunnel = 3; // dedicated transport for this open command only
+}
+message Batch { repeated Event events = 1; }
+message Event {
+  int64 seq = 1;
+  string source = 2;
+  string kind = 3;
+  int64 ts_ms = 4;
+  repeated Attribute data = 5;
+  string ref = 6; // originating command ID, if applicable
+  bytes patch_json = 7; // Sparse changes, including explicit nulls. UTF-8 JSON.
+  bool more = 8; // Contiguous fragments of a large patch, applied only at the last.
+}
+message Attribute { string name = 1; string value = 2; }
+
+service Telemetry {
+  rpc Publish(Sample) returns (Receipt);
+}
+message Sample {
+  string id = 1;
+  opentelemetry.proto.collector.metrics.v1.ExportMetricsServiceRequest metrics = 2;
+  ServiceInventory services = 3; // Absent if unsupported or unavailable.
+}
+message ServiceInventory {
+  repeated TCPService entries = 1;
+  bool truncated = 2;
+}
+message TCPService {
+  uint32 port = 1;
+  string name = 2;
+  string source = 3; // native or docker
+  uint32 container_port = 4;
+  string project = 5;
+  string health = 6;
+  bool loopback = 7; // Bind compatible with the IPv4 tunnel destination.
+}
+message Receipt {
+  string id = 1;
+  string ref = 2; // publication or sample ID
+  string node = 3;
+  optional int64 ack = 4; // last committed sequence, only for event batches
+}
+
+// The node subscribes. Only the host streams. Results go through Events.Publish.
+service Commands {
+  rpc Subscribe(Subscription) returns (stream SignedCommand);
+}
+message Subscription { string id = 1; }
+message SignedCommand {
+  bytes command = 1;
+  bytes signature = 2;
+}
+message Command {
+  string id = 1;
+  string ref = 2; // subscription ID, renewed on each connection
+  oneof action {
+    string send = 3;
+    OpenSSH open_ssh = 4;
+    OpenTunnel open_tunnel = 5;
+    CloseTunnel close_tunnel = 6;
+    string check_idle = 7; // Return current idle epoch after a fresh dispatch cycle.
+  }
+}
+message OpenSSH {
+  bytes public_key = 1; // raw Ed25519
+  int64 expires_at = 2; // Unix seconds, checked again before listening
+}
+
+// The open command ID identifies the tunnel. There is no configurable address.
+message OpenTunnel {
+  uint32 port = 1;
+  int64 expires_at = 2; // deadline for establishing the tunnel
+}
+message CloseTunnel { string tunnel = 1; }
+
+service Tunnels {
+  rpc Connect(stream Frame) returns (stream Frame);
+}
+
+// The runtime binds one control stream per tunnel and opens a fresh data
+// stream for each signed dial request. Only data and EOF carry raw TCP state.
+message Frame {
+  string id = 1;
+  string ref = 2; // open command ID
+  oneof payload {
+    bool bind = 3;
+    bool ready = 4;
+    bool dial = 5;
+    string attach = 6; // single-use dial ID
+    bytes data = 7;
+    bool eof = 8;
+  }
+  bytes signature = 9; // ready/dial; bind/attach use signed RPC metadata
+}

@@ -1,0 +1,20 @@
+name: pull-requests
+description: Detect merges and problems in pull requests for published initiatives.
+enabled: true
+limits: {concurrency: 1, timeout: 5m}
+
+hooks:
+  - name: check-pulls
+    on: {every: 1h}
+    run:
+      - script: scripts/check.py
+        output: schemas/findings.json
+    outcomes:
+      - when: findings
+        create_tasks:
+          from: findings
+          identity: key
+          duplicate: while_open
+          type: task
+          labels:
+            add: [source:pull-requests, action:confirm-merge]

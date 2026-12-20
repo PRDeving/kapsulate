@@ -1,0 +1,14 @@
+[Unit]
+Description=Prepare Kapsulate project from the provider configuration
+After=cloud-final.service docker.service
+Before=kapsulate-enroll.service kapsulate-channel.service
+ConditionPathExists=!/etc/kapsulate/activated
+
+[Service]
+Type=oneshot
+ExecStart=/opt/kapsulate/vm/setup
+StandardOutput=journal+console
+TimeoutStartSec=180
+
+[Install]
+WantedBy=cloud-init.target

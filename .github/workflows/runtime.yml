@@ -1,0 +1,121 @@
+name: Runtime image
+on:
+  push:
+    tags: ['runtime-v*']
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      sha:
+        type: string
+        required: true
+    outputs:
+      verified:
+        value: ${{ jobs.verify.outputs.version }}
+permissions:
+  contents: read
+concurrency:
+  group: runtime-${{ inputs.version || github.ref_name }}
+jobs:
+  lookup:
+    runs-on: ubuntu-24.04
+    outputs:
+      exists: ${{ steps.lookup.outputs.exists }}
+    steps:
+      - name: Check for an existing runtime release
+        id: lookup
+        if: inputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.version }}
+          SHA: ${{ inputs.sha }}
+        shell: bash
+        run: |
+          # Include drafts. Never overwrite an existing version or treat an API error as absence.
+          repo="repos/$GITHUB_REPOSITORY"
+          tags=$(gh api --paginate "$repo/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq "$TAG" <<< "$tags"; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            refs=$(gh api "$repo/git/matching-refs/tags/$TAG" --jq '.[].ref')
+            if grep -Fxq "refs/tags/$TAG" <<< "$refs"; then
+              commit=$(gh api "$repo/commits/$TAG" --jq .sha)
+              [[ $commit == "$SHA" ]] || { echo "::error::$TAG points to another commit"; exit 1; }
+            fi
+          fi
+
+  image:
+    needs: lookup
+    if: needs.lookup.outputs.exists != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install PyYAML jsonschema -r runtime/app/telemetry-requirements.txt
+      - name: Install QEMU and image tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y acl qemu-system-x86 qemu-utils genisoimage
+      - uses: ./.github/actions/setup-kvm
+      - run: make -C runtime test release
+      - name: Verify the image with the host CLI
+        run: |
+          make build
+          tests/smoke-runtime
+      - name: Publish the runtime required by Kapsulate
+        if: inputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.version }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          gh release create "$TAG" --target "$SHA" --latest=false --generate-notes \
+            runtime/build/runtime-linux-amd64.qcow2{,.sha256}
+      - name: Prepare a draft for a standalone runtime tag
+        if: inputs.version == '' && startsWith(github.ref, 'refs/tags/runtime-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --latest=false --generate-notes \
+            runtime/build/runtime-linux-amd64.qcow2{,.sha256}
+
+  verify:
+    needs: [lookup, image]
+    if: >-
+      !cancelled() && inputs.version != '' && needs.lookup.result == 'success' &&
+      (needs.lookup.outputs.exists == 'true' || needs.image.result == 'success')
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - name: Verify the published image and its checksum before releasing the host
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.version }}
+        shell: bash
+        run: |
+          file=runtime-linux-amd64.qcow2
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG")
+          digest=$(jq -er --arg file "$file" '
+            select(.draft == false and .prerelease == false)
+            | .assets[] | select(.name == $file and .state == "uploaded" and .size > 0 and .size < 2147483648)
+            | .digest // empty' <<< "$release") || { echo "::error::Missing or invalid image for $TAG"; exit 1; }
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "$file.sha256" -O manifest
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "${digest#sha256:}" "$file" | cmp - manifest
+          echo "version=$TAG" >> "$GITHUB_OUTPUT"

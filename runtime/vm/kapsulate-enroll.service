@@ -1,0 +1,18 @@
+[Unit]
+Description=Register the node public keys with its host
+Requires=kapsulate-setup.service
+After=kapsulate-setup.service cloud-final.service network-online.target
+ConditionPathExists=!/etc/kapsulate/enrolled
+ConditionPathExists=/etc/kapsulate/enroll.token
+
+[Service]
+Type=oneshot
+ExecStart=/opt/kapsulate/telemetry/bin/python -I -m app.kapsulate_channel enroll
+Restart=on-failure
+RestartSec=3
+StandardOutput=journal+console
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=cloud-init.target

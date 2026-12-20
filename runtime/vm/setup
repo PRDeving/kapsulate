@@ -1,0 +1,50 @@
+#!/bin/bash
+# First boot after cloud-init. Only --fs exports a host directory.
+set -euo pipefail
+cd /opt/kapsulate
+mode=$(cat /etc/kapsulate/project-mode)
+case "$mode" in
+    empty|fs) ;;
+    *) echo 'Invalid Kapsulate project mode' >&2; exit 1 ;;
+esac
+install -d -o kapsulate -g kapsulate -m 700 /data
+# Keep writable defaults on the node. Provisioning retries preserve edits.
+[[ -e /data/workflow ]] || runuser -u kapsulate -- cp -R workflows/default /data/workflow
+[[ -e /data/monitors ]] || runuser -u kapsulate -- cp -R monitors /data/monitors
+# Never chmod or chown a mounted host directory on a provisioning retry.
+if ! mountpoint -q /project; then
+    install -d -o kapsulate -g kapsulate -m 700 /project
+fi
+install -d /etc/kapsulate
+if [[ $mode == fs ]]; then
+    cat >/etc/systemd/system/project.mount <<'UNIT'
+[Unit]
+Description=Shared Kapsulate project
+Before=docker.service
+
+[Mount]
+What=project
+Where=/project
+Type=virtiofs
+Options=nosuid,nodev
+
+[Install]
+WantedBy=local-fs.target
+UNIT
+    systemctl daemon-reload
+    systemctl enable --now project.mount
+    mountpoint -q /project
+fi
+cp app/{session-env,bashrc} /etc/kapsulate/
+install -m 755 app/kapsulate-shell /usr/local/bin/kapsulate-shell
+cp app/ssh_known_hosts /etc/ssh/ssh_known_hosts
+for dir in /etc/codex/skills /etc/claude-code/.claude/skills; do
+    mkdir -p "$dir"
+    ln -sfn /opt/kapsulate/app/runtime/skills/{workflow-management,kapsulate-context} "$dir/"
+done
+install -m 644 vm/kapsulate.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl restart docker
+usermod -s /usr/local/bin/kapsulate-shell kapsulate
+systemctl enable --now kapsulate
+printf '%s\n' "$mode" >/etc/kapsulate/activated

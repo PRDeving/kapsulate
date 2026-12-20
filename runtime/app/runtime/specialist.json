@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "summary": {"type": "string"},
+    "files": {"type": "array", "items": {"type": "string"}},
+    "validation": {"type": "string"},
+    "activated": {"type": "boolean"}
+  },
+  "required": ["summary", "files", "validation", "activated"]
+}

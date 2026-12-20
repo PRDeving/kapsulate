@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+# Reuse the pinned OTLP package descriptors without fetching or copying its sources.
+descriptors=$(mktemp)
+trap 'rm -f "$descriptors"' EXIT
+python3 - "$descriptors" <<'PYTHON'
+import sys
+from google.protobuf.descriptor_pb2 import FileDescriptorSet
+from opentelemetry.proto.collector.metrics.v1 import metrics_service_pb2
+
+files = FileDescriptorSet()
+seen = set()
+def add(file):
+    if file.name not in seen:
+        seen.add(file.name)
+        for dependency in file.dependencies:
+            add(dependency)
+        file.CopyToProto(files.file.add())
+
+add(metrics_service_pb2.DESCRIPTOR)
+with open(sys.argv[1], "wb") as target:
+    target.write(files.SerializeToString())
+PYTHON
+python3 -m grpc_tools.protoc -Iprotocol --descriptor_set_in="$descriptors" \
+    --go_out=paths=source_relative:pkg/nodegateway/rpc \
+    --go-grpc_out=paths=source_relative:pkg/nodegateway/rpc \
+    --python_out=runtime/app/node_rpc --grpclib_python_out=runtime/app/node_rpc node.proto
+sed -i 's/^import node_pb2$/from . import node_pb2/' runtime/app/node_rpc/node_grpc.py

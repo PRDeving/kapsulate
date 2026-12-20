@@ -1,0 +1,15 @@
+[Unit]
+Description=Signed Kapsulate gRPC channel
+Requires=kapsulate-setup.service
+After=kapsulate-setup.service kapsulate-enroll.service cloud-final.service network-online.target
+
+[Service]
+User=kapsulate
+LoadCredential=node.key:/etc/kapsulate/node.key
+ExecStart=/opt/kapsulate/telemetry/bin/python -I -m app.kapsulate_channel
+StandardInput=null
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=cloud-init.target

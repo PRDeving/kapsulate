@@ -1,0 +1,4 @@
+cryptography==48.0.1
+grpclib==0.4.8
+opentelemetry-proto==1.46.2
+protobuf==6.33.6

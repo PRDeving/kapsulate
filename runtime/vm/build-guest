@@ -1,0 +1,65 @@
+#!/bin/bash
+# Runs only inside the disposable Debian builder, before any project is attached.
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a npm_config_progress=false
+exec >/dev/ttyS1 2>&1
+trap 'echo KAPSULATE_BUILD_FAILED; systemctl poweroff --no-block' ERR
+mkdir -p /opt/kapsulate /mnt/seed
+mount -o ro /dev/disk/by-label/cidata /mnt/seed
+tar -xzf /mnt/seed/runtime.tar.gz -C /opt/kapsulate
+cd /opt/kapsulate
+# The upstream GRUB configuration uses gfxterm. Nodes have only a serial port.
+echo GRUB_TERMINAL_OUTPUT=serial > /etc/default/grub.d/99-kapsulate.cfg
+update-grub
+source /etc/os-release
+[[ $ID == debian && $VERSION_CODENAME == trixie ]]
+apt-get -q -o Acquire::Retries=3 -o Acquire::Languages=none -o Acquire::IndexTargets::deb-src::Sources::DefaultEnabled=false update
+apt-get -q -o Acquire::Retries=3 install -y --no-install-recommends docker.io docker-cli docker-compose docker-buildx \
+    git openssh-client openssh-server iproute2 procps netcat-openbsd curl ca-certificates jq python3-yaml python3-jsonschema python3-venv rsync xz-utils sudo
+# Install a supported Node version without adding third-party apt repositories.
+node=node-v22.16.0-linux-x64
+url=https://nodejs.org/dist/v22.16.0
+curl -fsSL --retry 3 "$url/$node.tar.xz" -o "$node.tar.xz"
+curl -fsSL --retry 3 "$url/SHASUMS256.txt" | grep "  $node.tar.xz$" | sha256sum -c -
+tar -xJf "$node.tar.xz" -C /usr/local --strip-components=1
+rm "$node.tar.xz"
+python3 app/install-tools.py
+python3 -m venv telemetry
+telemetry/bin/pip install --disable-pip-version-check --no-cache-dir -r app/telemetry-requirements.txt
+echo /opt/kapsulate > "$(telemetry/bin/python -I -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/kapsulate.pth"
+telemetry/bin/python -I -c 'from app.kapsulate_channel import Session'
+install -m 644 vm/kapsulate-setup.service vm/kapsulate-enroll.service vm/kapsulate-channel.service /etc/systemd/system/
+# SSH sessions have their own transient keys and inherited sockets.
+systemctl mask ssh.service ssh.socket sshd-keygen.service
+install -d /etc/systemd/system-generators
+ln -s /dev/null /etc/systemd/system-generators/systemd-ssh-generator
+systemctl enable docker kapsulate-setup kapsulate-enroll kapsulate-channel
+test -x app/kapsulate-runtime
+test -x workflows/default/scripts/verify.py
+test -x monitors/blocked-tasks/scripts/collect.py
+test -L app/runtime/skills/kapsulate-context/scripts/task.py
+test -x vm/setup
+ln -s /opt/kapsulate/app/kapsulate-runtime /usr/local/bin/kapsulate-runtime
+test -f app/runtime/__init__.py
+test -f docs/operations.md
+test ! -e /project
+test ! -e /data/agents
+# Record the exact packages in each image, including source versions for Debian.
+dpkg-query -W -f='${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\n' > licenses/runtime/debian-packages.tsv
+telemetry/bin/python -m pip freeze --all > licenses/runtime/telemetry-packages.txt
+test -s /usr/share/doc/docker.io/copyright
+test -s /usr/share/doc/bash/copyright
+test -s licenses/runtime/gh/LICENSE
+test -s licenses/runtime/claude-code/LICENSE.md
+docker compose version
+docker buildx version
+apt-get clean
+npm cache clean --force
+rm -rf /var/lib/apt/lists/* /root/.npm
+rm -f /root/build-guest
+cloud-init clean --logs --machine-id
+rm -f /etc/ssh/ssh_host_* /var/lib/systemd/random-seed
+sync
+fstrim /
+echo; echo KAPSULATE_BUILD_OK
+systemctl poweroff --no-block

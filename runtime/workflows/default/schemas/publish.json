@@ -1,0 +1,86 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "pulls",
+    "summary"
+  ],
+  "properties": {
+    "status": {
+      "enum": [
+        "published",
+        "delivery_outdated"
+      ]
+    },
+    "pulls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "repo",
+          "origin",
+          "upstream",
+          "source_branch",
+          "target_branch",
+          "source_commit",
+          "number",
+          "url"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "origin": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "upstream": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "source_branch": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "target_branch": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "source_commit": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "url": {
+            "type": "string",
+            "pattern": "^https://github.com/"
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "string",
+      "pattern": "\\S"
+    }
+  },
+  "if": {
+    "properties": {
+      "status": {
+        "const": "published"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "pulls": {
+        "minItems": 1
+      }
+    }
+  }
+}

@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# Disposable KVM node with no host shares.
+set -euo pipefail
+cli=$(realpath build/kapsulate)
+fixture=$(mktemp -d "$HOME/.kapsulate-private.XXXXXXXX")
+export KAPSULATE_HOME="$fixture/state"
+export KAPSULATE_IMAGES="${KAPSULATE_IMAGES:-$fixture/images}"
+cd "$fixture"
+node=
+cleanup() {
+    if compgen -G "$KAPSULATE_HOME/*/host/launcher.json" >/dev/null; then
+        if [[ -z $node ]]; then
+            node=$(sed -n 's/.*"uuid":"\([^"]*\)".*/\1/p' "$KAPSULATE_HOME"/*/host/launcher.json)
+        fi
+        "$cli" node destroy "$node" || { echo "Check $fixture" >&2; return 1; }
+    fi
+    "$cli" host uninstall
+    rm -rf -- "$fixture"
+}
+trap cleanup EXIT
+mkdir -p home/.codex home/.claude
+echo '{"tokens":{"access_token":"fixture"}}' > home/.codex/auth.json
+echo '{"claudeAiOauth":{"accessToken":"fixture"}}' > home/.claude/.credentials.json
+printf '[protocol "file"]\n\tallow = never\n' > home/.gitconfig
+HOME="$fixture/home" GIT_CONFIG_GLOBAL="$fixture/home/.gitconfig" HTTP_PROXY=http://fixture.invalid \
+    TAR_OPTIONS=--version "${cli}d" install --standalone
+[[ ${1:-empty} == empty ]] || exit 2
+image=()
+if [[ -n ${KAPSULATE_TEST_IMAGE:-} ]]; then image=(--image "$KAPSULATE_TEST_IMAGE"); fi
+"$cli" node create "${image[@]}" | tee created
+node=$(sed -n 's/^UUID: //p' created)
+test -n "$node"
+test "$("$cli" node internet "$node")" = on
+identity=("$KAPSULATE_HOME"/*/host/connection/identity.json)
+jq -e --arg id "$node" '.node == $id and (.public|length) > 0 and (has("ssh")|not)
+    and (has("digest")|not) and (has("expires")|not)' "${identity[0]}" >/dev/null
+sha256sum "${identity[0]}" > identity.sha256
+if grep -aEq 'PRIVATE KEY|ed25519_private' "$KAPSULATE_HOME"/*/host/seed.iso; then
+    echo "The ISO contains a private key" >&2
+    exit 1
+fi
+python3 - "${identity[0]}" <<'PY'
+import json, re, sys
+from pathlib import Path
+host = Path(sys.argv[1]).parents[1]
+seed = (host / "seed.iso").read_bytes()
+config = json.loads(re.search(rb"#cloud-config\n([^\x00\n]+)", seed)[1])
+token, = [item["content"].encode() for item in config["write_files"] if item["path"].endswith("/enroll.token")]
+assert len(token) == 43
+assert "ssh_authorized_keys" not in config["users"][0]
+for log in [host / "console.log", host.parents[1] / ".services/host.log", Path(sys.argv[1])]:
+    if token in log.read_bytes() or b"PRIVATE KEY" in log.read_bytes():
+        raise SystemExit(f"Credential exposed in {log.name}")
+PY
+test ! -e "$KAPSULATE_HOME"/*/host/connection/id_ed25519
+test ! -e "$KAPSULATE_HOME"/*/host/connection/ssh_config
+# First boot does not depend on host commands.
+if grep -aq 'command.accepted' "$KAPSULATE_HOME"/*/host/events.db 2>/dev/null; then exit 1; fi
+test ! -e "$KAPSULATE_HOME"/*/data/workflow
+printf '%s\n' 'set -e' 'test ! -L /repos && test ! -e /repos || exit 1' \
+    'test "$(systemctl is-enabled ssh.service || :)" = masked' 'test "$(systemctl is-enabled ssh.socket || :)" = masked' \
+    'test ! -s "$HOME/.ssh/authorized_keys"' 'test -z "$(ss -H -ltn sport = :22)"' \
+    'test "$(systemctl is-enabled sshd-keygen.service || :)" = masked' 'sudo -n cloud-init schema --system' \
+    'if compgen -G "/etc/ssh/ssh_host_*_key" >/dev/null; then exit 1; fi' 'sudo -n cat /run/kapsulate-ssh-*/server.pub >/tmp/first-server' \
+    'sudo -n test -f /etc/kapsulate/enrolled' 'sudo -n test ! -e /etc/kapsulate/enroll.token' \
+    'test "$(sudo -n stat -c %a /etc/kapsulate/node.key)" = 600' \
+    'test -s /data/workflow/workflow.yaml' 'test -s /data/monitors/blocked-tasks/monitor.yaml' \
+    'test ! -e /data/agents/codex/auth.json && test ! -e /data/agents/claude/.credentials.json || exit 1' \
+    'test ! -e /etc/kapsulate/proxy' 'test ! -e /etc/apt/apt.conf.d/90kapsulate' \
+    'if env | grep -qi "_proxy="; then exit 1; fi' 'if grep -qi "_proxy=" /run/kapsulate/environment; then exit 1; fi' \
+    'ip route get 1.1.1.1 | grep -F "via 10.0.3.2"' 'ip route get 10.0.2.100 | grep -F "src 10.0.2.15"' \
+    'source /etc/os-release' 'test "$ID:$VERSION_ID" = debian:13' \
+    'test -s /opt/kapsulate/THIRD_PARTY_NOTICES.md' 'test -s /opt/kapsulate/LICENSE' \
+    'test -s /opt/kapsulate/licenses/runtime/debian-packages.tsv' \
+    'test -s /opt/kapsulate/licenses/runtime/telemetry-packages.txt' \
+    'for tool in beads dolt herdr-core gh node codex; do test -s /opt/kapsulate/licenses/runtime/$tool/LICENSE; done' \
+    'test -s /opt/kapsulate/licenses/runtime/claude-code/LICENSE.md' 'docker buildx version' \
+    'docker compose version' 'docker info >/dev/null' 'test -x /opt/kapsulate/vm/setup' \
+    'test -L /opt/kapsulate/app/runtime/skills/kapsulate-context/scripts/task.py' \
+    'kapsulate-runtime status --json | jq -e .loaded' 'exit' | "$cli" node ssh "$node"
+printf '%s\n' 'set -e' 'test "$PWD" = /project' 'test -z "$(ls -A)"' 'touch marker' \
+    'if sudo -n cat /run/kapsulate-ssh-*/server.pub | cmp -s /tmp/first-server -; then exit 1; fi' 'exit' | "$cli" node ssh "$node"
+test ! -f marker
+# Every check uses a fresh grant via the public CLI. Never cache an SSH identity.
+guest_script() {
+    printf 'exec /bin/bash -ec %q\n' "$1" | "$cli" node ssh "$node"
+}
+# Test both SLIRP gateways against a real, disposable loopback listener.
+python3 - "$cli" "$node" <<'PYTEST'
+import select, socket, subprocess, sys
+with socket.socket() as listener:
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    port = listener.getsockname()[1]
+    command = f"""exec python3 - <<'GUEST'
+import socket
+for gateway in ("10.0.2.2", "10.0.3.2"):
+    try:
+        socket.create_connection((gateway, {port}), timeout=2).close()
+    except OSError:
+        continue
+    raise SystemExit("VM reached host loopback via " + gateway)
+print("Loopback isolation verified")
+GUEST
+"""
+    subprocess.run([sys.argv[1], "node", "ssh", sys.argv[2]], input=command, text=True, check=True)
+    if select.select([listener], [], [], 0)[0]:
+        raise SystemExit("Host received a connection from the guest")
+PYTEST
+# Losing telemetry must not be mistaken for a powered-off VM.
+wait_sample() {
+    for ((attempt=0; attempt<40; attempt++)); do
+        if "$cli" node status "$node" --json | jq -e '.connected and .usage.runtime_active and .usage.age_seconds < 15' >/dev/null; then
+            return 0
+        fi
+        sleep .5
+    done
+    return 1
+}
+wait_sample
+guest_script "sudo -n python3 -I - <<'SCRIPT'
+$(cat <<'PY'
+import json, subprocess
+from pathlib import Path
+config = json.loads(Path("/var/lib/cloud/instance/user-data.txt").read_text().partition("\n")[2])
+token, = [item["content"].encode() for item in config["write_files"] if item["path"].endswith("/enroll.token")]
+secrets = [token]
+for key in [Path("/etc/kapsulate/node.key"), *Path("/run").glob("kapsulate-ssh-*/server")]:
+    secrets.append(key.read_bytes().splitlines()[1])
+logs = {p.name:p.read_bytes() for p in Path("/var/log").glob("cloud-init*.log")}
+logs["journal"] = subprocess.check_output(["journalctl","-b","--no-pager","-o","cat"])
+for name, data in logs.items():
+    if any(secret in data for secret in secrets):
+        raise SystemExit(f"Credential exposed in {name}")
+    print(f"No registration credentials in {name}")
+PY
+)
+SCRIPT"
+guest_script 'kapsulate-runtime pause
+    sudo -n systemd-run --timer-property=AccuracySec=100ms --on-active=30s systemctl start kapsulate-channel
+    sudo -n systemctl stop kapsulate-channel'
+sleep 17
+"$cli" node status "$node" --json | jq -e '.state == "running" and (.connected | not) and .usage.age_seconds >= 15
+    and .usage.ram_mib == null and .usage.storage_mib == null and .usage.runtime_active == null'
+if "$cli" node ssh "$node" </dev/null 2>ssh-error; then exit 1; fi
+grep -q 'telemetry' ssh-error
+"$cli" node send "$node" "Queued during disconnect" >queued &
+waiting=$!
+for attempt in {1..40}; do
+    if grep -aq "Queued during disconnect" "$KAPSULATE_HOME"/*/host/events.db; then break; fi
+    sleep .25
+done
+grep -aq "Queued during disconnect" "$KAPSULATE_HOME"/*/host/events.db
+wait "$waiting"
+grep -q 'Task created' queued
+for phase in accepted started completed; do
+    grep -aq "command.$phase" "$KAPSULATE_HOME"/*/host/events.db
+done
+wait_sample
+if [[ -n ${KAPSULATE_TEST_CHECKS:-} ]]; then
+    archive=$(tar -C "$KAPSULATE_TEST_CHECKS" --exclude=__pycache__ -czf - tests/infrastructure | base64 -w0)
+    guest_script '
+        cd "$(mktemp -d)"
+        echo '"$archive"' | base64 -d | tar -xzf -
+        ln -s /opt/kapsulate/{app,monitors,workflows} .
+        env -i HOME="$HOME" USER=kapsulate SHELL=/bin/bash PATH="$PATH" python3 -m unittest discover -s tests/infrastructure -v'
+fi
+# Keep the VM alive without the host, then restart its publisher with a backlog.
+# Schedule the offline work before disconnecting. No new ssh grant
+# can be issued once the daemon has stopped.
+guest_script "$(cat <<'OFFLINE'
+cat > /tmp/offline <<'SCRIPT'
+set -eu
+kapsulate-runtime pause
+bd create "Delivery check" --type task >/dev/null
+cd /opt/kapsulate
+python3 - <<'PY'
+import sqlite3, time
+from app.runtime.outbox import enqueue
+db = sqlite3.connect("/data/runtime/state.sqlite")
+for attempt in range(60):
+    if db.execute("""SELECT 1 FROM event_outbox WHERE json_extract(payload, '$.kind')='task.created'""").fetchone():
+        break
+    time.sleep(.5)
+else:
+    raise SystemExit("Missing offline Beads event")
+with db:
+    for i in range(205):
+        enqueue(db, "runtime", "test.offline", task=f"fixture-{i}")
+PY
+sudo -n systemctl restart kapsulate-channel
+SCRIPT
+sudo -n systemd-run --timer-property=AccuracySec=100ms --on-active=4s --uid=kapsulate /usr/local/bin/kapsulate-shell --exec /bin/bash /tmp/offline
+OFFLINE
+)"
+"$cli" host stop
+sleep 12
+"$cli" host start
+wait_sample
+guest_script "$(cat <<'CHECK'
+python3 - <<'PY'
+import sqlite3, time
+db = sqlite3.connect("/data/runtime/state.sqlite")
+for attempt in range(90):
+    if not db.execute("SELECT 1 FROM event_outbox LIMIT 1").fetchone():
+        break
+    time.sleep(.5)
+else:
+    raise SystemExit("Event backlog was not acknowledged")
+PY
+CHECK
+)"
+grep -aq '"kind":"task.created"' "$KAPSULATE_HOME"/*/host/events.db
+grep -aq '"task":"fixture-204"' "$KAPSULATE_HOME"/*/host/events.db
+echo "Verified event delivery after reconnecting"
+sha256sum -c identity.sha256
+echo "Verified ${1:-empty}"

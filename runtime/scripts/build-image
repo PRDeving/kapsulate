@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Build the complete node image without host credentials, SSH keys or projects.
+set -euo pipefail
+src=$(cd "$(dirname "$0")/.." && pwd)
+out=${1:-"$src/build/runtime-linux-amd64.qcow2"}
+mkdir -p "$(dirname "$out")"
+out=$(realpath -m "$out")
+umask 077
+tmp=$(mktemp -d "$(dirname "$out")/.builder.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+# Pinned from the Debian Cloud release's SHA512SUMS. Update both together.
+release=20261217-2695
+base=debian-13-generic-amd64-$release.qcow2
+digest=9f1a8c1fbca490070086a4c815400a9e6da6815aabe14cc855f295177feb51b4d24eb88beeafcd8979231f7b0571b03cea264aa4a1c4eb8e18fcbcf8fb953c96
+curl -q -fsSL --retry 3 "https://cloud.debian.org/images/cloud/trixie/$release/$base" -o "$base"
+printf '%s  %s\n' "$digest" "$base" | sha512sum -c -
+qemu-img convert -f qcow2 -O qcow2 "$base" system.qcow2
+qemu-img resize system.qcow2 12G
+mkdir seed
+tar -C "$src" --owner=0 --group=0 --exclude=__pycache__ --exclude='*.pyc' \
+    --exclude='.env*' --exclude='.git' --exclude='.venv' -czf seed/runtime.tar.gz \
+    app vm/kapsulate-enroll.service vm/setup vm/kapsulate-setup.service vm/kapsulate.service vm/kapsulate-channel.service \
+    workflows/default monitors docs/runtime.md docs/workflow.md docs/default-workflow.md docs/operations.md \
+    -C "$src/.." LICENSE THIRD_PARTY_NOTICES.md licenses/runtime
+echo 'instance-id: kapsulate-builder' > seed/meta-data
+{
+    echo '#!/bin/bash'
+    echo "cat >/root/build-guest <<'BUILDER'"
+    cat "$src/vm/build-guest"
+    echo BUILDER
+    echo 'systemd-run --no-block --property=After=cloud-final.service /bin/bash /root/build-guest'
+} > seed/user-data
+genisoimage -quiet -o seed.iso -V cidata -J -R seed
+timeout 2400 qemu-system-x86_64 -no-user-config -machine q35,accel=kvm -cpu host -smp 2 -m 2560 \
+    -nodefaults -vga std -display none -serial file:boot.log -serial stdio -no-reboot \
+    -drive file=system.qcow2,if=virtio,format=qcow2,discard=unmap \
+    -drive file=seed.iso,format=raw,media=cdrom,readonly=on \
+    -nic user,model=virtio-net-pci,ipv6=off | tee console
+grep -q 'KAPSULATE_BUILD_OK' console || { tail -100 boot.log >&2; exit 1; }
+qemu-img convert -f qcow2 -O qcow2 -c -o compression_type=zstd system.qcow2 runtime.qcow2
+qemu-img check -q -f qcow2 runtime.qcow2
+chmod 400 runtime.qcow2
+mv -fT runtime.qcow2 "$out"
+echo "Runtime image ready at $out"

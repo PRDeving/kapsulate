@@ -1,0 +1,19 @@
+[Unit]
+Description=Kapsulate development environment
+RequiresMountsFor=/project
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/project
+RuntimeDirectory=kapsulate
+ExecStart=/usr/bin/python3 /opt/kapsulate/app/entrypoint.py
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

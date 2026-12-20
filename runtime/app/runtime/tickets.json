@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "actions"],
+  "properties": {
+    "summary": {"type": "string", "pattern": "\\S"},
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "action", "text"],
+        "properties": {
+          "id": {"type": "string"},
+          "action": {"type": "string", "enum": ["create_task", "create_correction", "create_operation", "answer", "comment", "append", "append_criteria", "close", "reopen", "delete", "delete_tree", "none"]},
+          "text": {"type": "string"}
+        }
+      }
+    }
+  }
+}

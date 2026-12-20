@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "task_id": {
+      "type": "string"
+    },
+    "transition": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "task_id",
+    "transition"
+  ]
+}

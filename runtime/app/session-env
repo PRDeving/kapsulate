@@ -1,0 +1,26 @@
+# Sourced by the managed shell and BASH_ENV, including noninteractive bash -lc.
+if [ -r /run/kapsulate/environment ]; then
+    _kapsulate_inherited_path=${PATH-}
+    . /run/kapsulate/environment
+    _kapsulate_required_path=$PATH
+    _kapsulate_missing_path=
+    while [ -n "$_kapsulate_required_path" ]; do
+        _kapsulate_directory=${_kapsulate_required_path%%:*}
+        case $_kapsulate_required_path in
+            *:*) _kapsulate_required_path=${_kapsulate_required_path#*:} ;;
+            *) _kapsulate_required_path= ;;
+        esac
+        [ -n "$_kapsulate_directory" ] || continue
+        case ":$_kapsulate_inherited_path:" in
+            *":$_kapsulate_directory:"*) ;;
+            *) _kapsulate_missing_path=${_kapsulate_missing_path:+$_kapsulate_missing_path:}$_kapsulate_directory ;;
+        esac
+    done
+    PATH=$_kapsulate_inherited_path
+    if [ -n "$_kapsulate_missing_path" ]; then
+        PATH=$_kapsulate_missing_path${PATH:+:$PATH}
+    fi
+    export PATH
+    unset _kapsulate_inherited_path _kapsulate_required_path _kapsulate_missing_path
+    unset _kapsulate_directory
+fi

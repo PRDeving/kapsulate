@@ -1,0 +1,121 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "repo",
+    "verdict",
+    "reviewed_commit",
+    "summary",
+    "findings",
+    "reviewed_run",
+    "question"
+  ],
+  "properties": {
+    "repo": {
+      "type": "string",
+      "pattern": "^(?:\\.|(?!\\.\\.?(/|$))[^/\\s]+(?:/(?!\\.\\.?(/|$))[^/\\s]+)*)$"
+    },
+    "verdict": {
+      "enum": [
+        "approved",
+        "changes_requested",
+        "blocked",
+        "needs_input"
+      ]
+    },
+    "reviewed_commit": {
+      "type": "string"
+    },
+    "summary": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "\\S"
+      }
+    },
+    "reviewed_run": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "question": {
+      "anyOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["text", "options"],
+          "properties": {
+            "text": {"type": "string", "pattern": "\\S"},
+            "options": {
+              "type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": true,
+              "items": {"type": "string", "pattern": "^\\S(?:[^\\r\\n]*\\S)?$", "maxLength": 80}
+            }
+          }
+        },
+        {"type": "string", "pattern": "\\S"},
+        {"type": "null"}
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "verdict": {
+            "const": "approved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "reviewed_commit": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "verdict": {
+            "const": "changes_requested"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "reviewed_commit": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+          },
+          "findings": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "verdict": {
+            "const": "needs_input"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "question": {"type": ["object", "string"]}
+        }
+      },
+      "else": {
+        "properties": {
+          "question": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "summary"
+  ],
+  "properties": {
+    "status": {
+      "enum": [
+        "pending",
+        "blocked",
+        "cleaned"
+      ]
+    },
+    "summary": {
+      "type": "string",
+      "pattern": "\\S"
+    }
+  }
+}

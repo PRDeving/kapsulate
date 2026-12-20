@@ -1,0 +1,10 @@
+# Only interactive terminals use this file. Remote commands use session-env directly.
+if [ -r /etc/bash.bashrc ]; then
+    . /etc/bash.bashrc
+fi
+# Load the user’s shell customizations.
+if [[ -f "$HOME/.bashrc" && -r "$HOME/.bashrc" ]]; then
+    . "$HOME/.bashrc"
+fi
+# Keep personal PATH entries and restore any missing Kapsulate tools.
+. /etc/kapsulate/session-env

@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Exercise real power transitions with an isolated daemon, disk and offline VM.
+set -euo pipefail
+cli=$(realpath "${1:-build/kapsulate}")
+image=$(realpath "${KAPSULATE_TEST_IMAGE:-runtime/build/runtime-linux-amd64.qcow2}")
+fixture=$(mktemp -d)
+export KAPSULATE_HOME="$fixture/state" KAPSULATE_IMAGES="$fixture/images"
+node=
+cleanup() {
+    if [[ $? != 0 ]]; then tail -30 "$KAPSULATE_HOME/.services/host.log" || true; fi
+    if [[ -n $node ]]; then "$cli" node destroy "$node" || return 1; fi
+    "$cli" host uninstall
+    rm -rf -- "$fixture"
+}
+trap cleanup EXIT
+"${cli}d" install --standalone
+"$cli" node create --image "$image" --internet off | tee "$fixture/created"
+node=$(sed -n 's/^UUID: //p' "$fixture/created")
+test -n "$node"
+
+status() { "$cli" node status "$node" --json; }
+await_state() {
+    for ((attempt=0;attempt<110;attempt++)); do
+        if status | jq -e "$1" >/dev/null; then return; fi
+        sleep 1
+    done
+    status
+    return 1
+}
+# No registry access or restart policy. Both the boot ID and Docker's
+# process start timestamp must survive an actual QEMU exit.
+"$cli" node ssh "$node" <<'GUEST'
+exec /bin/bash -eo pipefail <<'SETUP'
+tar -chf - /bin/sleep $(ldd /bin/sleep | awk '/=> \// {print $3} $1 ~ /^\// {print $1}') | docker import - idle-test
+docker run -d --name sleeper --restart=no idle-test /bin/sleep 3600
+cat /proc/sys/kernel/random/boot_id > /tmp/boot-before
+sudo -n systemd-run --collect --uid=kapsulate /usr/bin/python3 -m http.server 17071 --bind 127.0.0.1 --directory /tmp
+docker inspect -f '{{.State.StartedAt}}' sleeper > /tmp/container-before
+SETUP
+GUEST
+port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+"$cli" node forward "$node" "$port:17071"
+"$cli" node power "$node" auto --idle 6s
+read_boot() { curl --fail --silent --max-time 100 "http://127.0.0.1:$port/boot-before"; }
+boot=$(read_boot)
+for i in 1 2 3; do
+    sleep 3
+    test "$(read_boot)" = "$boot"
+    status | jq -e '.state=="running"' >/dev/null
+done
+await_state '.state=="sleeping" and .power.wake_at_ms>0'
+disk=$(echo "$KAPSULATE_HOME"/*/host/system.qcow2)
+# qemu-img takes the disk lock. This also checks that QEMU released the VM.
+qemu-img info --output=json "$disk" | jq -e 'any(.snapshots[]; .name=="kapsulate-idle" and ."vm-state-size">0)'
+if "$cli" node resize "$node" --ram 6G; then exit 1; fi
+"$cli" node power "$node" auto --wake-on-demand off
+if "$cli" node ssh "$node" </dev/null; then exit 1; fi
+if read_boot; then exit 1; fi
+status | jq -e '.state=="sleeping"' >/dev/null
+"$cli" node power "$node" auto --wake-on-demand on
+"$cli" host stop
+"$cli" host start
+await_state '.state=="sleeping"'
+"$cli" node ports "$node" --json | jq -e '.[0].status=="sleeping"'
+test "$(read_boot)" = "$boot"
+"$cli" node unforward "$node" "$port"
+echo "Local port restored with the same boot ID"
+"$cli" node ssh "$node" <<'GUEST'
+exec /bin/bash -e <<'SETUP'
+cmp /proc/sys/kernel/random/boot_id /tmp/boot-before
+# VIRTIO_BALLOON_F_REPORTING (bit 5) must still be negotiated after resume.
+grep -q '^.....1' /sys/bus/virtio/drivers/virtio_balloon/virtio*/features
+test "$(docker inspect -f '{{.State.Running}}' sleeper)" = true
+test "$(docker inspect -f '{{.State.StartedAt}}' sleeper)" = "$(cat /tmp/container-before)"
+cd /data/monitors
+cp -r blocked-tasks clock-test
+sed -i 's/^name: blocked-tasks$/name: clock-test/; s/every: 1h/every: 90s/' clock-test/monitor.yaml
+sleep 10
+kapsulate-runtime monitors --json | jq -e '."clock-test".enabled'
+SETUP
+GUEST
+await_state '.state=="sleeping" and .power.wake_at_ms<(now+95)*1000'
+first=$(status | jq '.power.wake_at_ms')
+"$cli" host stop
+"$cli" host start
+await_state '.state=="running" and .connected and .usage.runtime_active'
+"$cli" node ssh "$node" <<'GUEST'
+exec /bin/bash -e <<'CHECK'
+cmp /proc/sys/kernel/random/boot_id /tmp/boot-before
+test "$(docker inspect -f '{{.State.Running}}' sleeper)" = true
+test "$(docker inspect -f '{{.State.StartedAt}}' sleeper)" = "$(cat /tmp/container-before)"
+CHECK
+GUEST
+await_state ".state==\"sleeping\" and .power.wake_at_ms>$first"
+"$cli" node stop "$node"
+qemu-img info --output=json "$disk" | jq -e '(.snapshots // []) | length==0'
+if "$cli" node send "$node" "must remain stopped"; then exit 1; fi
+status | jq -e '.state=="stopped" and (.power.sleeping|not) and (.power.wake_at_ms==null)'

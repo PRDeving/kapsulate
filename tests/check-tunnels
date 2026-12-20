@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Exercise the public CLI against a disposable, offline KVM guest."""
+import concurrent.futures
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+
+cli, node = sys.argv[1:]
+
+
+def command(action, *args, data="", ok=True):
+    result = subprocess.run([cli, "node", action, node, *args], input=data, capture_output=True,
+                            text=True, timeout=45)
+    if (result.returncode == 0) != ok:
+        raise RuntimeError(f"{action} {args}: {result.stdout[-300:]} {result.stderr[-300:]}")
+    return result.stdout.strip()
+
+
+def listeners():
+    return json.loads(command("ports", "--json"))
+
+
+def unused_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def connect(port):
+    return socket.create_connection(("127.0.0.1", port), timeout=12)
+
+
+def echo(size):
+    payload = os.urandom(size)
+    with connect(first) as sock:
+        sock.sendall(payload)
+        sock.shutdown(socket.SHUT_WR)
+        with sock.makefile("rb") as stream:
+            assert stream.read() == payload + b"END"
+
+
+# SSH only sets up the fixture. The tunnel works after that session ends.
+assert not json.loads(command("status", "--json"))["internet"]
+assert listeners() == []
+command("ssh", data="""exec /bin/bash -e <<'GUEST'
+# Create a local Compose fixture without a registry, credentials or network.
+tar -C / -chf - usr/bin/sleep lib/x86_64-linux-gnu/libc.so.6 lib64/ld-linux-x86-64.so.2 | docker import - kapsulate-inventory:test
+cat >/tmp/inventory.yaml <<'YAML'
+services:
+  backend:
+    image: kapsulate-inventory:test
+    command: ["/usr/bin/sleep", "300"]
+    ports: ["127.0.0.1:17073:8000"]
+    healthcheck:
+      test: ["CMD", "/usr/bin/sleep", "0"]
+      interval: 1s
+YAML
+docker compose -p kapsulatetest -f /tmp/inventory.yaml up -d --wait --wait-timeout 15
+cat >/tmp/echo-server.py <<'APP'
+import socketserver
+class Echo(socketserver.StreamRequestHandler):
+    def handle(self):
+        while chunk := self.request.recv(32768):
+            self.request.sendall(chunk)
+        self.request.sendall(b'END')
+with socketserver.ThreadingTCPServer(('127.0.0.1', 17071), Echo) as server:
+    server.serve_forever()
+APP
+sudo -n systemd-run --collect --uid=kapsulate /usr/bin/python3 /tmp/echo-server.py
+GUEST
+""")
+for _ in range(20):
+    inventory = json.loads(command("services", "--json"))
+    entries = {s["port"]: s for s in (inventory or {}).get("entries", [])}
+    if entries.get(17071, {}).get("source") == "native" and entries.get(17073, {}).get("health") == "healthy":
+        assert entries[17073] == dict(port=17073, name="backend", source="docker", project="kapsulatetest",
+                                      container_port=8000, health="healthy", loopback=True)
+        break
+    time.sleep(1)
+else:
+    raise RuntimeError(f"Missing native or Compose service: {inventory}")
+command("ssh", data="exec docker compose -p kapsulatetest -f /tmp/inventory.yaml down\n")
+for _ in range(20):
+    inventory = json.loads(command("services", "--json"))
+    if inventory and all(s["port"] != 17073 for s in inventory["entries"]):
+        break
+    time.sleep(1)
+else:
+    raise RuntimeError("Removed service still in telemetry")
+assert listeners() == []
+first, second = unused_port(), unused_port()
+while first == second:
+    second = unused_port()
+with socket.socket() as occupied:
+    occupied.bind(("127.0.0.1", 0))
+    command("forward", f"{first}:17071", str(occupied.getsockname()[1]), ok=False)
+    assert not listeners()
+command("forward", f"{first}:17071", f"{second}:17071")
+try:
+    assert [(p["local"], p["remote"], p["status"]) for p in listeners()] == [
+        (p, 17071, "active") for p in sorted([first, second])]
+    service = next(s for s in json.loads(command("services", "--json"))["entries"] if s["port"] == 17071)
+    assert service["forwarded"] == sorted([first, second])
+    command("forward", str(first), ok=False)
+    with connect(second) as held:
+        held.sendall(b"ok")
+        assert held.recv(2, socket.MSG_WAITALL) == b"ok"
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(echo, [1, 1500, 32768, 65537, 150000, 1048576]))
+        assert next(row for row in listeners() if row["local"] == second)["connections"] == 1
+        command("unforward", str(second))
+        assert not held.recv(1)
+    with socket.socket() as sock:
+        assert sock.connect_ex(("127.0.0.1", second)) != 0
+    command("forward", f"{second}:17072")
+    with connect(second) as refused:
+        try:
+            assert not refused.recv(1)
+        except ConnectionResetError:
+            pass
+    assert len(listeners()) == 2
+    echo(2048)
+finally:
+    for row in listeners():
+        command("unforward", str(row["local"]))
+assert not listeners()
+assert json.loads(command("status", "--json"))["connected"]
+print("Verified offline gRPC tunnels")

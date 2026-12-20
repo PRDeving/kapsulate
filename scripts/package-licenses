@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Collect notices for the actual Go toolchain and linked modules.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dest=$(mktemp -d)
+trap 'rm -rf -- "$dest"' EXIT
+cp LICENSE THIRD_PARTY_NOTICES.md "$dest"
+mkdir -p "$dest/licenses/go"
+cp -R licenses/runtime "$dest/licenses/"
+cp "$(go env GOROOT)"/{LICENSE,PATENTS} "$dest/licenses/go/"
+go version > "$dest/licenses/go/version.txt"
+go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}{{"\t"}}{{.Dir}}{{end}}{{end}}' \
+    ./kapsulate-cli ./kapsulated | sort -u > "$dest/modules"
+while IFS=$'\t' read -r name dir; do
+    [[ -n $name ]] || continue
+    target="$dest/licenses/go/$name"
+    mkdir -p "$target"
+    cp "$dir/LICENSE" "$target/"
+    for file in "$dir"/{NOTICE*,PATENTS,COPYRIGHT*}; do
+        if [[ -f $file ]]; then cp "$file" "$target/"; fi
+    done
+done < "$dest/modules"
+mkdir -p dist
+tar -czf dist/licenses.tar.gz -C "$dest" LICENSE THIRD_PARTY_NOTICES.md licenses
+(cd dist && sha256sum licenses.tar.gz > licenses.tar.gz.sha256)

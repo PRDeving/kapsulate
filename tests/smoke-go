@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# One isolated local host and disposable VM without systemd or model credentials.
+set -euo pipefail
+cli=$(realpath "${1:-build/kapsulate}")
+check_tunnels=$(realpath "$(dirname "$0")/check-tunnels")
+fixture=$(mktemp -d "$HOME/.kapsulate-go.XXXXXXXX")
+export KAPSULATE_HOME="$fixture/state"
+export KAPSULATE_IMAGES="${KAPSULATE_IMAGES:-$fixture/images}"
+project="$fixture/project"
+mkdir "$project"
+cd "$project"
+cleanup() {
+    if compgen -G "$KAPSULATE_HOME/*/host/launcher.json" >/dev/null; then
+        "$cli" node destroy . || { echo "Check $fixture" >&2; return 1; }
+    fi
+    "$cli" host uninstall
+    rm -rf -- "$fixture"
+}
+trap cleanup EXIT
+# Only native dependencies are visible to kapsulated, including after a restart.
+mkdir "$fixture/tools"
+for tool in qemu-img qemu-system-x86_64; do
+    ln -s "$(command -v "$tool")" "$fixture/tools/$tool"
+done
+ln -s "$(command -v genisoimage || command -v mkisofs)" "$fixture/tools/genisoimage"
+PATH="$fixture/tools" "${cli}d" install --standalone
+"$cli" host status
+echo check > marker
+git init -q
+git add marker
+image=()
+if [[ -n ${KAPSULATE_TEST_IMAGE:-} ]]; then image=(--image "$KAPSULATE_TEST_IMAGE"); fi
+"$cli" node create "${image[@]}" --fs . --internet off --cpu 3 --ram=3072MiB --storage 24G | tee "$fixture/created"
+node=$(sed -n 's/^UUID: //p' "$fixture/created")
+test -n "$node"
+test ! -e "$KAPSULATE_HOME/.delegation"
+wait_metrics() {
+    for ((attempt=0; attempt<40; attempt++)); do
+        if "$cli" node status "$node" --json | jq -e '
+            .usage | .runtime_active == true and .age_seconds < 15 and .uptime_seconds > 0
+            and .ram_mib > 0 and .storage_mib > 0 and (.cpu_percent | type == "number")' >/dev/null; then
+            return 0
+        fi
+        sleep .5
+    done
+    "$cli" node status "$node"
+    "$cli" node logs "$node" -n 8
+    return 1
+}
+wait_metrics
+test -S "/tmp/kapsulate-qmp-$(id -u)/$node.grpc"
+# Neither creation nor the first healthy sample may depend on OpenSSH.
+for tool in ssh ssh-keygen; do ln -s "$(command -v "$tool")" "$fixture/tools/$tool"; done
+printf '%s\n' 'set -e' 'grep -F "10.0.2.100:4317" /etc/kapsulate/channel.json' 'exit' | "$cli" node ssh "$node"
+"$cli" node logs "$node" -n 500 > "$fixture/boot"
+if grep -F '"type":"metrics"' "$fixture/boot"; then exit 1; fi
+"$cli" node list --json | jq -e --arg id "$node" 'length==1 and .[0].uuid==$id and .[0].state=="running"
+    and (.[0].usage.ram_mib > 0) and (.[0].usage.storage_mib > 0)'
+"$cli" node list | grep -E '[1-9][0-9]*/3072 +[1-9][0-9]*/24576'
+"$cli" node status . | grep -F "$node"
+"$cli" node logs "$node" --tail 3 > "$fixture/console"
+test -s "$fixture/console"
+if "$cli" node resize . --cpu 2; then exit 1; fi
+if "$cli" node resize . --storage 12G --restart; then exit 1; fi
+cmp "${cli}d" "$KAPSULATE_HOME"/*/host/kapsulated
+test ! -e "$KAPSULATE_HOME"/*/host/egress.py
+check_resources() {
+    # Virtio features are listed least significant bit first. Bit 5 is VIRTIO_BALLOON_F_REPORTING.
+    printf '%s\n' 'set -e' 'test "$(nproc)" = 3' \
+        'grep -q "^.....1" /sys/bus/virtio/drivers/virtio_balloon/virtio*/features' \
+        'ram=$(grep ^MemTotal: /proc/meminfo | tr -dc 0-9)' \
+        'test "$ram" -gt 2621440 && test "$ram" -le 3145728 || exit 1' \
+        'test "$(cat /sys/block/vda/size)" = 50331648' 'exit' | "$cli" node ssh "$node"
+}
+check_resources
+check_offline() {
+    test "$("$cli" node internet .)" = off
+    "$cli" node status "$node" --json | jq -e '.connected and .internet == false'
+    printf '%s\n' 'set -e' 'for i in {1..20}; do ip route get 1.1.1.1 || break; sleep .5; done' \
+        'if ip route get 1.1.1.1; then exit 1; fi' \
+        'ip route get 10.0.2.100 | grep -F "src 10.0.2.15"' 'exit' | "$cli" node ssh .
+}
+check_offline
+"$check_tunnels" "$cli" "$node"
+grep -aFq '"kind":"tunnel.opened"' "$KAPSULATE_HOME"/*/host/events.db
+grep -aFq '"kind":"tunnel.closed"' "$KAPSULATE_HOME"/*/host/events.db
+"$cli" node internet "$node" on | grep -x on
+test "$("$cli" node internet .)" = on
+"$cli" node list --json | jq -e '.[0].internet == true'
+printf '%s\n' 'set -e' 'for i in {1..20}; do ip route get 1.1.1.1 && break; sleep .5; done' \
+    'ip route get 1.1.1.1 | grep -F "via 10.0.3.2"' 'exit' | "$cli" node ssh .
+if [[ ${KAPSULATE_TEST_EGRESS:-0} == 1 ]]; then
+    printf '%s\n' 'set -e' 'curl -fsS --max-time 25 https://deb.debian.org/debian/dists/trixie/InRelease -o /tmp/checksums' 'test -s /tmp/checksums' 'exit' | "$cli" node ssh .
+    # A fresh node has no GitHub identity. Verify the pinned handshake reaches authentication.
+    printf '%s\n' 'set -e' \
+        'result=$(ssh -T -o BatchMode=yes -o ConnectTimeout=15 -o PreferredAuthentications=none git@github.com 2>&1 || true)' \
+        'echo "$result" | grep -F "Permission denied (publickey)"' 'exit' | "$cli" node ssh .
+fi
+printf '%s\n' 'set -e' 'test "$PWD" = /project' 'mountpoint -q /project' 'test "$(cat /project/marker)" = check' 'kapsulate-runtime pause' 'hc server status --json' 'echo persist > /project/marker' 'echo new > from-guest' 'git add from-guest' 'git status --short' 'exit' | "$cli" node ssh .
+test "$(cat marker)" = persist
+test "$(cat from-guest)" = new
+test "$(stat -c %u from-guest)" = "$(id -u)"
+git ls-files --error-unmatch from-guest
+echo changed > marker
+"$cli" node internet . off | grep -x off
+check_offline
+port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+"$cli" node forward . "$port:17071"
+"$cli" host stop
+mv "$fixture/tools/ssh" "$fixture/tools/ssh.hidden"
+PATH="$fixture/tools" "$cli" host start
+wait_metrics
+"$cli" node ports . --json | jq -e --argjson port "$port" 'length==1 and .[0].local==$port and .[0].remote==17071'
+"$cli" node unforward . "$port"
+test "$("$cli" node ports . --json)" = "[]"
+"$cli" node list | grep -E '[0-9]+\.[0-9]%/3 +[1-9][0-9]*/3072'
+"$cli" node send "$node" 'Verify persistence' | grep -F 'Task created'
+mv "$fixture/tools/ssh.hidden" "$fixture/tools/ssh"
+check_offline
+printf '%s\n' 'set -e' 'test "$(cat marker)" = changed' 'exit' | "$cli" node ssh .
+if "$cli" node send "$node" "Check @hook:" 2>"$fixture/rejected"; then exit 1; fi
+grep -F unknown_hook "$fixture/rejected"
+"$cli" node restart "$node"
+check_offline
+check_resources
+"$cli" node resize . --cpu 2 --storage 28G --ram=3584MiB --restart
+wait_metrics
+test "$("$cli" node ports . --json)" = "[]"
+"$cli" node list | grep -E '[1-9][0-9]*/3584 +[1-9][0-9]*/28672'
+"$cli" node status "$node" --json | jq -e '.state=="running" and .resources=={"cpu":2,"ram_mib":3584,"storage_mib":28672}'
+printf '%s\n' 'set -e' 'test "$(nproc)" = 2' 'test "$(cat /sys/block/vda/size)" = 58720256' \
+    'test "$(df -BM --output=size / | tail -1 | tr -dc 0-9)" -gt 25600' 'exit' | "$cli" node ssh .
+"$cli" node stop .
+test "$("$cli" node internet "$node")" = off
+"$cli" node internet . on | grep -x on
+"$cli" node resize "$node" --ram 3G
+"$cli" node list | grep -E '0/3072 +-/28672'
+"$cli" node list --json | jq -e '.[0].state=="stopped" and .[0].internet == true and .[0].resources.ram_mib==3072 and .[0].resources.storage_mib==28672'
+"$cli" node logs . -n 1 > "$fixture/last"
+test -s "$fixture/last"
+"$cli" node start "$node"
+printf '%s\n' 'set -e' 'test "$(cat /project/marker)" = changed' 'bd list --json | grep -F "Verify persistence"' 'exit' | "$cli" node ssh "$node"
+"$cli" node destroy "$node"
+test "$("$cli" node list --json)" = "[]"
+if "$cli" node ssh "$node"; then exit 1; fi
+test ! -e "/tmp/kapsulate-qmp-$(id -u)/$node.fs"
+test ! -e "/tmp/kapsulate-qmp-$(id -u)/$node.fs.pid"
+test ! -e "/tmp/kapsulate-qmp-$(id -u)/$node.grpc"
+test "$(cat marker)" = changed
+echo 'Go and QEMU integration verified'

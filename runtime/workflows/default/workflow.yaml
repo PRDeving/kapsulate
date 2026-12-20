@@ -1,0 +1,224 @@
+name: simple
+limits:
+  concurrency: 6
+  timeout: 2h
+  max_runs_per_task: 30
+
+agents:
+  investigator:
+    runner: codex
+    model: gpt-6.2-sol
+    prompt: agents/investigator.md
+    skills: []
+    limits: {concurrency: 1, timeout: 30m}
+
+  planner:
+    runner: codex
+    model: gpt-6.2-sol
+    prompt: agents/planner.md
+    skills: [task-splitting]
+    limits: {concurrency: 1, timeout: 30m}
+
+  developer:
+    runner: codex
+    model: gpt-6.2-sol
+    prompt: agents/developer.md
+    skills: [development]
+    limits: {concurrency: 3, max_runs_per_task: 10}
+
+  reviewer:
+    runner: codex
+    model: gpt-6.2-sol
+    prompt: agents/reviewer.md
+    skills: [code-review]
+    limits: {concurrency: 2, timeout: 30m}
+
+hooks:
+  - name: initialize-task
+    on: task.available
+    claim: {type: task, labels: {every: [action:initialize], count: 1}}
+    run:
+      - script: scripts/initialize.py
+        output: schemas/initialize.json
+    outcomes:
+      - when: {}
+        transition: {status: open, unassign: true, labels: {remove: [action:initialize], add: [role:initiative]}}
+
+  - name: correct-unit
+    on: task.available
+    claim: {type: task, labels: {every: [action:correct]}}
+    limits: {concurrency: 1}
+    run:
+      - script: scripts/correct.py
+        output: schemas/correction.json
+    outcomes:
+      - when: {status: scheduled}
+        transition: {status: closed, unassign: true}
+      - when: {status: waiting}
+        transition: {status: open, unassign: true}
+
+  - name: investigate
+    on: task.available
+    claim:
+      type: task
+      labels: {every: [action:investigate]}
+    run:
+      - agent: investigator
+        output: schemas/investigation.json
+    outcomes:
+      - when: {action: fix}
+        sequence:
+          - create_tasks: {from: fixes, identity: key, duplicate: ignore, type: task, labels: {add: [action:classify]}}
+          - transition: {status: closed, unassign: true}
+      - when: {action: dismiss}
+        transition: {status: closed, unassign: true}
+      - when: {action: needs_input}
+        ask: {from: question}
+      - when: {action: blocked}
+        transition: {status: blocked, unassign: true}
+
+  - name: plan
+    on: task.available
+    claim:
+      type: task
+      labels: {every: [action:plan]}
+    run:
+      - agent: planner
+        output: schemas/planning.json
+    outcomes:
+      - when: {action: implement}
+        transition: {status: closed, unassign: true}
+      - when: {action: split}
+        transition: {status: closed, unassign: true}
+      - when: {action: needs_input}
+        ask: {from: question}
+      - when: {action: blocked}
+        transition: {status: blocked, unassign: true}
+
+  - name: expand
+    on: task.available
+    claim: {type: task, labels: {every: [action:expand]}}
+    run:
+      - script: scripts/expand.py
+        output: schemas/expand.json
+    outcomes:
+      - when: {}
+        transition: {status: closed, unassign: true}
+
+  - name: develop
+    on: task.available
+    claim:
+      type: task
+      labels: {every: [action:develop]}
+    run:
+      - script: scripts/worktree.py
+        output: schemas/worktree.json
+      - agent: developer
+        workspace: input
+        output: schemas/implementation.json
+    outcomes:
+      - when: {status: implemented}
+        transition: {status: closed, unassign: true}
+      - when: {status: needs_input}
+        ask: {from: question}
+      - when: {status: blocked}
+        transition: {status: blocked, unassign: true}
+
+  - name: review
+    on: task.available
+    claim:
+      type: task
+      labels: {every: [action:review]}
+    limits: {max_runs_per_task: 5}
+    run:
+      - script: scripts/worktree.py
+        output: schemas/worktree.json
+      - agent: reviewer
+        workspace: input
+        output: schemas/review.json
+    outcomes:
+      - when: {verdict: approved}
+        transition: {status: closed, unassign: true}
+      - when: {verdict: changes_requested}
+        transition: {status: closed, unassign: true}
+      - when: {verdict: needs_input}
+        ask: {from: question}
+      - when: {verdict: blocked}
+        transition: {status: blocked, unassign: true}
+
+  - name: verify
+    on: task.available
+    claim: {type: task, labels: {every: [action:verify]}}
+    run:
+      - script: scripts/verify.py
+        output: schemas/verify.json
+    outcomes:
+      - when: {status: approved}
+        transition: {status: closed, unassign: true}
+      - when: {status: corrections}
+        transition: {status: closed, unassign: true}
+      - when: {status: blocked}
+        transition: {status: blocked, unassign: true}
+
+  - name: complete-unit
+    on: task.children_completed
+    when: {status: open, labels: {every: [role:unit]}}
+    run:
+      - script: scripts/complete.py
+        output: schemas/complete.json
+    outcomes:
+      - when: {status: accepted}
+        transition: {status: closed}
+      - when: {status: blocked}
+        transition: {status: blocked}
+
+  - name: publish
+    on: task.available
+    claim: {type: task, labels: {every: [action:publish]}}
+    run:
+      - script: scripts/publish.py
+        output: schemas/publish.json
+    recovery:
+      script: scripts/recover.sh
+      output: schemas/recovery.json
+    outcomes:
+      - when: {status: published}
+        transition: {status: closed, unassign: true}
+      - when: {status: delivery_outdated}
+        transition: {status: blocked, unassign: true}
+
+  - name: confirm-merge
+    on: task.available
+    claim: {type: task, labels: {every: [action:confirm-merge, source:pull-requests]}}
+    run:
+      - script: scripts/confirm.py
+        output: schemas/confirm.json
+    outcomes:
+      - when: {}
+        transition: {status: closed, unassign: true}
+
+  - name: cleanup
+    on: task.available
+    claim: {type: task, labels: {every: [action:cleanup]}}
+    run:
+      - script: scripts/cleanup.py
+        output: schemas/cleanup.json
+    outcomes:
+      - when: {status: pending}
+        transition: {status: deferred, unassign: true}
+      - when: {status: blocked}
+        transition: {status: blocked, unassign: true}
+      - when: {status: cleaned}
+        transition: {status: closed, unassign: true}
+
+  - name: complete-initiative
+    on: task.children_completed
+    when: {status: open, labels: {every: [role:initiative]}}
+    run:
+      - script: scripts/complete.py
+        output: schemas/complete.json
+    outcomes:
+      - when: {status: accepted}
+        transition: {status: closed}
+      - when: {status: blocked}
+        transition: {status: blocked}

@@ -1,0 +1,22 @@
+name: blocked-tasks
+description: Check explicitly blocked Beads tasks every hour.
+enabled: true
+limits: {concurrency: 1, timeout: 5m}
+
+hooks:
+  - name: detect-blocked-tasks
+    on: {every: 1h}
+    run:
+      - script: scripts/collect.py
+        output: schemas/blocked.json
+      - script: scripts/prepare-tasks.py
+        output: schemas/findings.json
+    outcomes:
+      - when: findings
+        create_tasks:
+          from: findings
+          identity: key
+          duplicate: while_open
+          type: task
+          labels:
+            add: [source:blocked-tasks, kind:investigation, action:investigate, unblock]

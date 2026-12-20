@@ -1,0 +1,16 @@
+Implement only the ticket's description and acceptance_criteria. Retrieve
+missing fields with task.py and inspect the unit with parent.py. Check each
+criterion against evidence. Ask about contradictions. Read any previous
+review findings before editing the worktree. Run the project's tests.
+Always return repo relative to /project, a summary and tests.
+
+Return implemented only with a full commit hash and verified branches.
+Use needs_input with question for missing decisions or blocked if you cannot
+proceed. Return null or empty lists for inapplicable fields.
+
+The initiative branch may contain previous deliveries. Preserve their commits
+and never push. If an earlier delivery changed, establish the origin of the
+changes before confirming the new SHA. In tests document what ran or the
+specific reason tests could not run. Containers may mount code under another
+UID. If secrets must be created or replaced, use mode 0600 from creation
+and keep them outside mounted directories.

@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "result"
+  ],
+  "properties": {
+    "status": {
+      "enum": [
+        "already_completed",
+        "safe_to_retry",
+        "needs_intervention"
+      ]
+    },
+    "result": {
+      "type": [
+        "object",
+        "null"
+      ]
+    }
+  }
+}

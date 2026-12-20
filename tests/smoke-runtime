@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""Exercise the actual release download, using only an isolated loopback mirror."""
+import functools
+import http.server
+import os
+import subprocess
+import tempfile
+import threading
+from pathlib import Path
+
+repo = Path(__file__).resolve().parents[1]
+image = repo / "runtime/build/runtime-linux-amd64.qcow2"
+with tempfile.TemporaryDirectory() as tmp:
+    mirror = Path(tmp) / "mirror"
+    mirror.mkdir()
+    for path in (image, image.with_suffix(".qcow2.sha256")):
+        (mirror / path.name).symlink_to(path.resolve(strict=True))
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=mirror)
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            cache = Path(tmp) / "cache"
+            env = dict(os.environ, KAPSULATE_IMAGES=str(cache), KAPSULATE_TEST_CHECKS=str(repo / "runtime"),
+                       KAPSULATE_RUNTIME_URL=f"http://127.0.0.1:{server.server_port}")
+            env.pop("KAPSULATE_TEST_IMAGE", None)
+            subprocess.run(["tests/smoke-private", "empty"], cwd=repo, env=env, check=True)
+            assert len(list(cache.glob("*/" + image.name))) == 1
+        finally:
+            server.shutdown()
+            thread.join()
