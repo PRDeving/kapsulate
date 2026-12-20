@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Called by smoke-go with a disposable offline VM and paused dispatch.
+set -euo pipefail
+export KAPSULATE_BIN=${1:?CLI required}
+node=${2:?UUID required}
+s=$(realpath "$(dirname "$0")/../skills/kapsulate/scripts")
+"$s/node.sh" list | jq -e --arg id "$node" 'any(.[]; .uuid == $id and .ready)'
+"$s/node.sh" wait . 15 | jq -e --arg id "$node" '.uuid == $id and .internet == false'
+"$s/node.sh" network "$node" | jq -e '.ports == []'
+"$s/diagnose.sh" "$node" --guest | jq -e '.runtime.paused | index("global") != null'
+literal=$'One line with $(false) and "quotes"\nNext line * !'
+test "$("$s/guest.sh" "$node" printf %s "$literal")" = "$literal"
+if "$s/guest.sh" "$node" false; then exit 1; fi
+id=$(printf '%s\n' 'Skill receipt check' "$literal" | "$s/tasks.sh" "$node" send | jq -er .task_id)
+"$s/tasks.sh" "$node" search 'Skill receipt check' | jq -e --arg id "$id" 'length == 1 and .[0].id == $id'
+"$s/tasks.sh" "$node" show "$id" | jq -e --arg text "$literal" '.[0].description | contains($text)'
+"$s/tasks.sh" "$node" explain "$id" | jq -e --arg id "$id" '.task.id == $id'
+if "$s/tasks.sh" "$node" answer "$id" invalid; then exit 1; fi
+q=$("$s/guest.sh" "$node" bd create --type question --title 'Skill decision' --json | jq -er .id)
+"$s/tasks.sh" "$node" questions | jq -e --arg q "$q" 'any(.[]; .id == $q)'
+if "$s/tasks.sh" "$node" answer "${q%?}" partial; then exit 1; fi
+"$s/tasks.sh" "$node" answer "$q" "$literal" | jq -e --arg text "$literal" '.close_reason == $text'
+if "$s/tasks.sh" "$node" answer "$q" duplicate; then exit 1; fi
+echo 'Host skill verified'

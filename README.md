@@ -29,6 +29,24 @@ the VM before sending work.
 kapsulate node send UUID "Review the tests in this project"
 ```
 
+## Agent skill
+
+Use the [Kapsulate skill](skills/kapsulate/SKILL.md) with an agent on the
+host to inspect nodes, delegate work, follow tickets and diagnose runs.
+The Bash helpers require jq and the installed CLI. For a checkout build,
+set `KAPSULATE_BIN` to the absolute path of `build/kapsulate`.
+
+To make the skill available to Codex for your user, run these commands
+from the repository root. The link follows updates to this checkout.
+
+```bash
+mkdir -p "$HOME/.agents/skills"
+ln -sT "$PWD/skills/kapsulate" "$HOME/.agents/skills/kapsulate"
+```
+
+For Claude Code use `$HOME/.claude/skills` as the destination directory
+instead. Keep the whole skill directory together if copying it.
+
 ## Components
 
 | Component | Purpose | Location |

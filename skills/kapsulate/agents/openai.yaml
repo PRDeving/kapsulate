@@ -1,0 +1,4 @@
+interface:
+  display_name: "Kapsulate"
+  short_description: "Operate Kapsulate nodes and track delegated tasks"
+  default_prompt: "Use $kapsulate to inspect my local nodes and report which ones are ready to receive work."
