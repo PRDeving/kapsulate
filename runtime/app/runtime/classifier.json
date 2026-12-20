@@ -1,10 +1,26 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["route", "summary", "question"],
+  "required": ["route", "summary", "question", "responsibilities"],
   "properties": {
-    "route": {"type": "string", "enum": ["use_workflow", "workflow", "operation", "needs_input"]},
+    "route": {"type": "string", "enum": ["use_workflow", "workflow", "operation", "split", "needs_input"]},
     "summary": {"type": "string", "pattern": "\\S"},
+    "responsibilities": {
+      "type": "array", "uniqueItems": true,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["route", "title", "description", "acceptance_criteria"],
+        "properties": {
+          "route": {"type": "string", "enum": ["use_workflow", "workflow", "operation"]},
+          "title": {"type": "string", "pattern": "\\S"},
+          "description": {"type": "string", "pattern": "\\S"},
+          "acceptance_criteria": {
+            "type": "array", "minItems": 1, "uniqueItems": true,
+            "items": {"type": "string", "pattern": "\\S"}
+          }
+        }
+      }
+    },
     "question": {
       "anyOf": [
         {
@@ -22,7 +38,20 @@
       ]
     }
   },
-  "if": {"properties": {"route": {"const": "needs_input"}}},
-  "then": {"properties": {"question": {"type": ["object", "string"]}}},
-  "else": {"properties": {"question": {"type": "null"}}}
+  "allOf": [
+    {
+      "if": {"properties": {"route": {"const": "needs_input"}}},
+      "then": {"properties": {"question": {"type": ["object", "string"]}}},
+      "else": {"properties": {"question": {"type": "null"}}}
+    },
+    {
+      "if": {"properties": {"route": {"const": "split"}}},
+      "then": {"properties": {"responsibilities": {
+        "minItems": 2,
+        "contains": {"properties": {"route": {"const": "operation"}}},
+        "minContains": 0, "maxContains": 1
+      }}},
+      "else": {"properties": {"responsibilities": {"maxItems": 0}}}
+    }
+  ]
 }

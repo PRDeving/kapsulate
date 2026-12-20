@@ -188,7 +188,7 @@ def acceptance_args(item):
     return ["--acceptance", value.strip()]
 
 
-def split(task, run_id, children, options):
+def split(task, run_id, children, options, *, labels_by_key=None, initial_status="blocked"):
     by_key = {child["key"]: child for child in children}
     graph = {key: list(item.get("depends_on", [])) for key, item in by_key.items()}
     require(bool(children) and len(by_key) == len(children), "Invalid subtask keys")
@@ -215,16 +215,17 @@ def split(task, run_id, children, options):
         item = by_key[key]
         meta = dict(item, split_run=run_id, split_parent=task)
         args = ["create", "--parent", task, "--no-inherit-labels", "--type", options.get("type", "task"),
-                "--status", "blocked", *task_text_args(item),
+                "--status", initial_status, *task_text_args(item),
                 "--metadata", json.dumps(meta), *acceptance_args(item)]
         for dep in graph[key]:
             args.extend(["--deps", ids[dep]])
-        for label in change([], options.get("labels", {})):
+        labels = labels_by_key[key] if labels_by_key else change([], options.get("labels", {}))
+        for label in labels:
             args.extend(["--labels", label])
         ids[key] = bd(*args)["id"]
     for key in order:
         child = show(ids[key])
-        if child["status"] == "blocked" and not child.get("assignee"):
+        if child["status"] == initial_status and not child.get("assignee"):
             update(child, {"status": "open"})
     return [ids[key] for key in order]
 
@@ -320,6 +321,33 @@ def create_tasks(options, result, run, *, parent=None):
     return ids
 
 
+def operation_request(task):
+    # Delegate the actual request, never a command rewritten by the classifier.
+    child = dict(key="request", title=task["title"], description=task.get("description") or task["title"])
+    if task.get("acceptance_criteria"):
+        child["acceptance_criteria"] = task["acceptance_criteria"]
+    clarifications = answers(task)
+    if clarifications:
+        child["description"] += "\n\nUser clarifications\n" + json.dumps(clarifications, ensure_ascii=False)
+    return child
+
+
+def split_request(task, run_id, responsibilities):
+    routes = {
+        "use_workflow": ["action:initialize"],
+        "workflow": ["action:configure", "role:initiative"],
+        "operation": ["action:operate", "role:operation"],
+    }
+    children, labels = [], {}
+    for index, item in enumerate(responsibilities):
+        route = item["route"]
+        child = operation_request(task) if route == "operation" else dict(item, key=str(index))
+        children.append(child)
+        labels[child["key"]] = routes[route]
+    # Stage the whole batch without emitting blocked-task alerts.
+    return split(task["id"], run_id, children, {}, labels_by_key=labels, initial_status="deferred")
+
+
 def apply(task_id, run_id, action, result, owner=None, guard=None, run=None):
     task = show(task_id) if task_id else None
     if owner and (task.get("assignee") != owner or task["status"] != "in_progress"):
@@ -346,14 +374,10 @@ def apply(task_id, run_id, action, result, owner=None, guard=None, run=None):
     elif "create_subtasks" in action:
         options = action["create_subtasks"]
         if options["from"] == "$task":
-            # Delegate the actual request, never a command rewritten by the classifier.
-            child = dict(key="request", title=task["title"], description=task.get("description") or task["title"])
-            if task.get("acceptance_criteria"):
-                child["acceptance_criteria"] = task["acceptance_criteria"]
-            clarifications = answers(task)
-            if clarifications:
-                child["description"] += "\n\nUser clarifications\n" + json.dumps(clarifications, ensure_ascii=False)
-            return split(task_id, run_id, [child], options)
+            return split(task_id, run_id, [operation_request(task)], options)
+        if options["from"] == "$responsibilities":
+            require(run and run.get("system_hook") and run["hook"] == "classify", "Only the classifier can route requests")
+            return split_request(task, run_id, result["responsibilities"])
         return split(task_id, run_id, result[options["from"]], options)
     else:
         update(task, action["transition"], owner)

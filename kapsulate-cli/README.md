@@ -161,7 +161,7 @@ checkout, connect over SSH, authenticate inside the node and run
 [Guest networking](../kapsulated/README.md#networking-and-remote-management)
 supports outbound IPv4 including SSH.
 
-QEMU downloads `runtime-v0.4.0` and verifies its SHA-256 from the same
+QEMU downloads `runtime-v0.5.0` and verifies its SHA-256 from the same
 trusted origin. Each node uses its own [overlay](../kapsulated/README.md#disk-overlays)
 over a retained read-only base. **Keep bases in place while in use.**
 Avoid sharing `~/.local/share/kapsulate/images/` with `--fs`. Set

@@ -17,7 +17,7 @@ own name, agent or script.
 
 The [engine hooks](../app/runtime/engine.yaml) load separately and appear
 with `system: true` in `kapsulate-runtime hooks --json`. The engine reserves
-`intake`, `classify`, `operate`, `complete-operation-request` and
+`intake`, `classify`, `operate`, `complete-operation-request`, `complete-split-request` and
 `workflow-specialist`. Configure the [operations agent](operations.md#one-off-operations)
 separately. Run `kapsulate-runtime workflow validate` and `kapsulate-runtime reload`
 after changes.
@@ -50,7 +50,7 @@ Set `limits` at the root, agent or hook level. All applicable limits must hold.
   occupies one hook slot throughout its run. The engine reserves each parallel
   stage's slots together and releases them between stages. Validation rejects
   stages that alone exceed global or per-agent capacity.
-- `max_runs_per_task` includes archived attempts. The five engine hooks share
+- `max_runs_per_task` includes archived attempts. The six engine hooks share
   global capacity but have separate time limits and iteration counts.
 - `timeout` covers the whole attempt. The shortest applicable workflow,
   monitor, hook or agent timeout wins. Use positive integers with `s`, `m`

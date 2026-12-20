@@ -6,20 +6,21 @@ New nodes copy the `simple` workflow from the image. Start with an unlabeled
 task such as `bd create --type task --title "Add search"`. System agents can
 also run on nodes without repositories.
 
-## The 18 hooks
+## The 19 hooks
 
-The first five [engine hooks](../app/runtime/engine.yaml) run independently
+The first six [engine hooks](../app/runtime/engine.yaml) run independently
 of the thirteen hooks in the [editable template](#template-configuration).
-Action selectors use `task.available` and `claim`. The three parent completion
+Action selectors use `task.available` and `claim`. The four parent completion
 hooks use `task.children_completed` on an open parent.
 
 | Hook | Trigger | Action |
 | --- | --- | --- |
 | `intake` | New open unlabeled task | Add `action:classify` |
-| `classify` | Only `action:classify` | Select a route or ask a question |
+| `classify` | Only `action:classify` | Route one or more responsibilities or ask a question |
 | `operate` | `action:operate` and `role:operation` without `manual` | Run and verify a one-time request |
 | `complete-operation-request` | All children of `role:operation-request` closed | Close request |
-| `workflow-specialist` | Only `action:configure` | Apply and validate automation changes |
+| `complete-split-request` | All children of `role:split-request` closed | Close request |
+| `workflow-specialist` | `action:configure` without `manual` or `execution-failed` | Apply and validate automation changes |
 | `initialize-task` | Only `action:initialize` | [Create planning and expansion tasks](../workflows/default/scripts/initialize.py) |
 | `correct-unit` | `action:correct` | [Schedule a new round](../workflows/default/scripts/correct.py) and reuse the publication |
 | `investigate` | `action:investigate` | Investigate, propose fixes, dismiss or ask for help |
@@ -45,8 +46,18 @@ default and records its reason in Beads.
   closes the task. `activated: false` blocks it with `manual`.
 - `operation` keeps the request open with `role:operation-request` and creates
   a child with `action:operate` and `role:operation`.
+- `split` keeps the original request open with `role:split-request` until
+  all independent tickets close. Each child goes directly to its assigned
+  route. One-time operations share one child with the original wording.
 - `needs_input` opens a blocking question. The classifier receives the
   original request and clarifications when the question closes.
+
+For example, “Create a GitHub PR template and change the workflow to
+explain the problem, solution, implications and validation in every PR”
+creates two initiatives. The project workflow delivers the template.
+The workflow specialist updates the local publishing rule and closes that
+initiative after activation. Both tickets carry the four criteria. The
+planner can still divide a single project deliverable into units.
 
 “Review open PRs every two hours and leave comments” configures a local
 monitor. Delivering that feature as a GitHub Action uses the project workflow.

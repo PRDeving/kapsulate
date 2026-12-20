@@ -163,5 +163,5 @@ afterward. The default runs all guest tests. Use
 
 Use a branch dispatch of **Runtime image** to test a build. A standalone
 `runtime-v*` tag triggers a draft. For an update, bump `runtimeVersion`
-(currently `runtime-v0.4.0`) in the same PR as the runtime changes and let
+(currently `runtime-v0.5.0`) in the same PR as the runtime changes and let
 **Kapsulate release** create the version. Only new nodes use the new image.

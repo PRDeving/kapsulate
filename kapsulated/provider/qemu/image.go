@@ -42,7 +42,7 @@ func makeSeed(ctx context.Context, out io.Writer, iso, data string) error {
 }
 
 const (
-	runtimeVersion = "runtime-v0.4.0"
+	runtimeVersion = "runtime-v0.5.0"
 	runtimeURL     = "https://github.com/PRDeving/kapsulate/releases/download/" + runtimeVersion
 	runtimeFile    = "runtime-linux-amd64.qcow2"
 	maxImageSize   = 2 << 30

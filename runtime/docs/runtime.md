@@ -19,7 +19,7 @@ Beads limits titles to 500 UTF-8 bytes. The runtime and default workflow
 shorten long titles and retain full text in descriptions. When someone answers
 a shortened question, the agent receives the original question and the answer.
 
-The [five system hooks](../app/runtime/engine.yaml) classify requests, configure
+The [six system hooks](../app/runtime/engine.yaml) classify requests, configure
 automation and handle operations. The active workflow defines project stages,
 repository selection, Git actions and review criteria. The engine can run
 with zero, one or multiple repositories.
@@ -208,9 +208,10 @@ reads the task and prior answers.
 | `workflow` | “Check PRs every hour” configures local automation. |
 | `operation` | “Restart the backend” or “Move @kapsulate-123 to blocked” operates on services or the [board](operations.md#one-off-operations). |
 | `needs_input` | “Restart the service” with several candidates opens a blocking question, then reclassifies with the answer. |
+| `split` | [Independent responsibilities](default-workflow.md#request-classification) receive separate tickets under the request. |
 | `use_workflow` | “Add CSV export” releases the task with `action:initialize` for the [workflow](workflow.md#workflow-input). |
 
-Only the last route requires an editable workflow. Tasks wait for an eligible
+Only tickets routed to `use_workflow` require an editable workflow. They wait for an eligible
 entry hook. Loading valid rules restarts selection. Monitors and explicitly
 labeled tasks can trigger hooks directly.
 

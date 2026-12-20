@@ -34,8 +34,16 @@ if agent == "task-classifier":
     assert "--approve-for-me" not in sys.argv
     data = json.loads(next(line for line in prompt.splitlines() if line.startswith("{")))
     assert data["id"] == task
-    result = dict(route="use_workflow", summary="Code change", question=None)
-    if "Docker Compose" in data["title"]:
+    result = dict(route="use_workflow", summary="Code change", question=None, responsibilities=[])
+    if data["title"] == "Create a GitHub PR template and change the workflow":
+        assert "split" in prompt and "responsibilities" in prompt
+        criteria = ["Problem", "Solution", "Implications", "Validation"]
+        result.update(route="split", summary="Two independent responsibilities", responsibilities=[
+            dict(route="use_workflow", title="PR template", description="Add a template to the repository",
+                 acceptance_criteria=criteria),
+            dict(route="workflow", title="PR publishing rule", description="Require concise PR descriptions",
+                 acceptance_criteria=criteria)])
+    elif "Docker Compose" in data["title"]:
         result.update(route="operation", summary="One-off operation")
         if data["title"] == "Docker Compose" and not data["answers"]:
             result.update(route="needs_input", question="Which service?")
@@ -261,6 +269,36 @@ class RuntimeTest(unittest.TestCase):
         self.assertFalse(json.loads(self.call("bd", "children", task, "--json")))
         self.assertEqual([r["hook"] for r in reversed(self.cli("runs")) if r["task"] == task],
                          ["intake", "classify", "workflow-specialist"])
+
+    def test_split_request_tracks_template_and_workflow_as_separate_initiatives(self):
+        self.cli("pause", "--hook", "plan")
+        message = ("Create a GitHub PR template and change the workflow\n"
+                   "Every PR must concisely explain the problem, solution, implications and validation.")
+        request = json.loads(subprocess.check_output(
+            ["kapsulate-runtime", "send", "--json"], input=message, env=self.env,
+            cwd=self.repo, text=True, timeout=60))["task_id"]
+
+        def initiatives():
+            rows = json.loads(self.call("bd", "children", request, "--json")) or []
+            if len(rows) == 2 and all("role:initiative" in row.get("labels", []) for row in rows):
+                return {row["title"]: row["id"] for row in rows}
+
+        tickets = self.wait_for(initiatives)
+        project, workflow = tickets["PR template"], tickets["PR publishing rule"]
+        self.wait_for(lambda: self.cli("explain", workflow)["task"]["status"] == "closed")
+        root = self.cli("explain", request)["task"]
+        self.assertEqual((root["description"], root["status"], root["labels"]), (message, "open", ["role:split-request"]))
+        for ticket in (project, workflow):
+            task = self.cli("explain", ticket)["task"]
+            self.assertEqual(task["acceptance_criteria"], "- Problem\n- Solution\n- Implications\n- Validation")
+        self.assertEqual(self.cli("explain", project)["task"]["status"], "open")
+        self.cli("resume", "--hook", "plan")
+        self.check_pulls()
+        self.wait_for(lambda: self.cli("explain", request)["task"]["status"] == "closed")
+        runs = self.cli("runs")
+        self.assertEqual([request], [r["task"] for r in runs if r["hook"] == "classify"])
+        self.assertEqual([workflow], [r["task"] for r in runs if r["hook"] == "workflow-specialist"])
+        self.assertEqual([project], [r["task"] for r in runs if r["hook"] == "initialize-task"])
 
     def test_authentication_requires_verified_session_before_retry(self):
         codex = self.root / "bin/codex"

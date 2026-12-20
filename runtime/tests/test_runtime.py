@@ -175,7 +175,7 @@ agents:
                 patch("app.runtime.beads.publish"), patch.object(worker, "launch", return_value="terminal") as launch:
             self.engine.command(dict(command="run", agent=config.CLASSIFIER, task="x"))
         request = launch.call_args.args[1]
-        result = dict(route="workflow", summary="Monitor", question=None)
+        result = dict(route="workflow", summary="Monitor", question=None, responsibilities=[])
         with patch.object(worker, "require_herdr") as verify, \
                 patch.object(worker, "invoke", return_value=json.dumps({"structured_output": result})) as call:
             self.assertEqual(worker.execute(self.home, request), result)
@@ -202,7 +202,7 @@ agents:
         hooks = self.engine.config["hooks"]
         hook = hooks["classify"]
         for route, next_hook in [("use_workflow", "initialize-task"), ("workflow", "workflow-specialist")]:
-            value = dict(route=route, summary="Reason", question=None)
+            value = dict(route=route, summary="Reason", question=None, responsibilities=[])
             worker.check(worker.SYSTEM, hook["output"], value)
             transition = outcome(hook, value)["transition"]
             self.assertEqual(transition["status"], "open")
@@ -214,11 +214,102 @@ agents:
         self.assertEqual(outcome(hook, dict(route="needs_input"))["ask"], {"from": "question"})
         for route, question in [("needs_input", None), ("needs_input", " "), ("workflow", "why?"), ("development", None), ("other", None)]:
             with self.assertRaises(worker.ValidationError):
-                worker.check(worker.SYSTEM, hook["output"], dict(route=route, summary="Reason", question=question))
+                worker.check(worker.SYSTEM, hook["output"],
+                             dict(route=route, summary="Reason", question=question, responsibilities=[]))
+
+    def test_classifier_rejects_ambiguous_or_incomplete_splits(self):
+        project = dict(route="use_workflow", title="Template", description="Add a PR template",
+                       acceptance_criteria=["Explain the problem"])
+        workflow = dict(project, route="workflow", title="Publishing rule")
+        operation = dict(project, route="operation")
+        result = dict(route="split", summary="Separate owners", question=None, responsibilities=[project, workflow])
+        output = self.engine.config["hooks"]["classify"]["output"]
+        worker.check(worker.SYSTEM, output, result)
+        worker.check(worker.SYSTEM, output, dict(result, responsibilities=[project, dict(project, title="Export")]))
+        invalid_results = [
+            dict(result, route="workflow"), dict(result, question="Choose one?"),
+            dict(result, responsibilities=[]), dict(result, responsibilities=[project]),
+            dict(result, responsibilities=[operation, dict(operation, title="Restart")]),
+        ]
+        for item in (project, dict(workflow, title=" "), dict(workflow, description=""),
+                     dict(workflow, acceptance_criteria=[]), dict(workflow, route="split"),
+                     dict(workflow, route="needs_input"), dict(workflow, labels=["action:operate"])):
+            invalid_results.append(dict(result, responsibilities=[project, item]))
+        for invalid in invalid_results:
+            with self.subTest(invalid=invalid), self.assertRaises(worker.ValidationError):
+                worker.check(worker.SYSTEM, output, invalid)
+
+    def test_classifier_replays_partial_split_without_duplicate_or_reclassification(self):
+        from app.runtime import beads
+        hook = self.engine.config["hooks"]["classify"]
+        task = dict(id="root", title="Create a PR template and change the workflow",
+                    status="in_progress", assignee="run", labels=["action:classify"], revision=1)
+        criteria = ["Problem", "Solution", "Implications", "Validation"]
+        project = dict(route="use_workflow", title="Template", description="Add a PR template",
+                       acceptance_criteria=criteria)
+        workflow = dict(route="workflow", title="Publishing", description="Require concise PR descriptions",
+                        acceptance_criteria=criteria)
+        result = dict(route="split", summary="Separate owners", question=None, responsibilities=[project, workflow])
+        run = dict(run_id="run", task="root", owner="run", hook="classify", agent=config.CLASSIFIER, system_hook=hook)
+        children = {}
+
+        def write(command, *args, **kwargs):
+            if command == "children":
+                return list(children.values())
+            self.assertEqual(command, "create")
+            self.assertEqual(args[args.index("--parent") + 1], "root")
+            self.assertIn("--no-inherit-labels", args)
+            self.assertEqual(args[args.index("--acceptance") + 1], "\n".join("- " + s for s in criteria))
+            key = args[args.index("--title") + 1]
+            self.assertNotIn(key, children)
+            children[key] = dict(id=key, issue_type="task", status=args[args.index("--status") + 1],
+                                 metadata=json.loads(args[args.index("--metadata") + 1]),
+                                 labels=[args[i + 1] for i, flag in enumerate(args) if flag == "--labels"])
+            if len(children) == 1:
+                raise RuntimeError("Interrupted after write")
+            return children[key]
+
+        def update(issue, transition, owner=None):
+            issue["status"] = transition["status"]
+            issue["labels"] = config.change(issue["labels"], transition.get("labels", {}))
+
+        with patch.object(beads, "show", side_effect=lambda key: task if key == "root" else children[key]), \
+                patch.object(beads, "publish"), patch.object(beads, "update", side_effect=update), \
+                patch.object(beads, "bd", side_effect=write):
+            with self.assertRaisesRegex(RuntimeError, "Interrupted"):
+                self.engine.deliver(run, hook, result)
+            self.assertEqual("in_progress", task["status"])
+            saved = self.engine.store.run("run")
+            self.engine.finish(saved, set())
+        self.assertEqual(["Template", "Publishing"], saved["reported_tasks"])
+        self.assertEqual(["role:split-request"], task["labels"])
+        self.assertEqual(["action:configure", "role:initiative"], children["Publishing"]["labels"])
+        specialist = self.engine.config["hooks"]["workflow-specialist"]
+        for label in ("manual", "execution-failed"):
+            held = dict(children["Publishing"], labels=children["Publishing"]["labels"] + [label])
+            self.assertFalse(config.matches(specialist["claim"], held))
+        for key, expected in (("Template", "initialize-task"), ("Publishing", "workflow-specialist")):
+            self.assertEqual("open", children[key]["status"])
+            self.assertEqual([expected], [name for name, h in self.engine.config["hooks"].items()
+                                         if "claim" in h and config.matches(h["claim"], children[key])])
+
+    def test_split_operations_keep_the_actual_request_and_user_answers(self):
+        from app.runtime import beads
+        task = dict(id="root", title="Add tests and stop Compose", description="Stop only the test services")
+        operation = dict(route="operation", title="Remove volumes", description="docker compose down -v")
+        with patch.object(beads, "answers", return_value=[dict(answer="Only the proxy")]), \
+                patch.object(beads, "split") as split:
+            beads.split_request(task, "run", [dict(route="use_workflow"), operation])
+        _, child = split.call_args.args[2]
+        self.assertEqual(task["title"], child["title"])
+        self.assertIn(task["description"], child["description"])
+        self.assertIn("Only the proxy", child["description"])
+        self.assertNotIn("down -v", child["description"])
+        self.assertEqual(["action:operate", "role:operation"], split.call_args.kwargs["labels_by_key"][child["key"]])
 
     def test_ask_contracts_accept_binary_decisions_and_open_questions(self):
         examples = {
-            "classify": dict(route="needs_input"),
+            "classify": dict(route="needs_input", responsibilities=[]),
             "operate": dict(status="needs_input", evidence=None),
             "investigate": dict(action="needs_input", fixes=[]),
             "plan": dict(action="needs_input", repo=None, title="Plan", acceptance_criteria=[], subtasks=[]),
@@ -241,7 +332,7 @@ agents:
 
     def test_operation_gets_a_dedicated_child_and_only_verified_success_closes_it(self):
         hooks = self.engine.config["hooks"]
-        result = dict(route="operation", summary="One-off operation", question=None)
+        result = dict(route="operation", summary="One-off operation", question=None, responsibilities=[])
         worker.check(worker.SYSTEM, hooks["classify"]["output"], result)
         create, release = outcome(hooks["classify"], result)["sequence"]
         options = create["create_subtasks"]
@@ -369,8 +460,8 @@ agents:
         path.write_text("agents: {}\nhooks: []\n")
         self.assertFalse(self.engine.reload())
         hooks = self.engine.config["hooks"]
-        self.assertEqual({"intake", "classify", "operate", "complete-operation-request", "workflow-specialist"},
-                         set(hooks))
+        self.assertEqual({"intake", "classify", "operate", "complete-operation-request",
+                          "complete-split-request", "workflow-specialist"}, set(hooks))
         self.assertTrue(all(h["system"] for h in hooks.values()))
         self.assertIn("operations", self.engine.system_agents)
         self.assertNotIn("operations", self.engine.config["agents"])
@@ -445,7 +536,7 @@ agents:
                     text.replace("runner: codex", "runner: other")]:
             yaml.write_text(bad)
             self.assertTrue(self.engine.reload())
-            self.assertEqual(len(self.engine.config["hooks"]), 18)
+            self.assertEqual(len(self.engine.config["hooks"]), 19)
         yaml.write_text(text)
         self.assertFalse(self.engine.reload())
 

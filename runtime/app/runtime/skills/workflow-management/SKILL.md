@@ -75,7 +75,9 @@ and `/data/runtime/workflow-specialist.yaml`. Manual launches honor pauses.
 Preserve pauses belonging to other runners.
 
 The engine reserves all four system agents and the hooks `intake`,
-`classify`, `operate`, `complete-operation-request` and `workflow-specialist`.
+`classify`, `operate`, `complete-operation-request`, `complete-split-request`
+and `workflow-specialist`. The `split` route assigns independent responsibilities
+to separate tickets before the workflow starts.
 Keep them out of user workflows. The routes `workflow`, `operation` and
 `needs_input` change automation, operate on the node and ask the user,
 respectively. The `use_workflow` route hands work to the editable workflow.

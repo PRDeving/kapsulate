@@ -14,7 +14,8 @@ SPECIALIST = "workflow-specialist"
 ASSISTANT = "ticket-assistant"
 OPERATIONS = "operations"
 SYSTEM_OUTPUTS = {CLASSIFIER: "classifier.json", SPECIALIST: "specialist.json", OPERATIONS: "operation.json"}
-SYSTEM_LABELS = {"role:authentication", "action:classify", "action:configure", "action:operate", "role:operation", "role:operation-request"}
+SYSTEM_LABELS = {"role:authentication", "action:classify", "action:configure", "action:operate",
+                 "role:operation", "role:operation-request", "role:split-request"}
 
 
 def engine_task(issue):

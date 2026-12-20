@@ -18,6 +18,10 @@ hooks:
         transition: {status: open, unassign: true, labels: {add: [action:initialize]}}
       - when: {route: workflow}
         transition: {status: open, unassign: true, labels: {add: [action:configure]}}
+      - when: {route: split}
+        sequence:
+          - create_subtasks: {from: $responsibilities}
+          - transition: {status: open, unassign: true, labels: {remove: [action:classify], add: [role:split-request]}}
       - when: {route: operation}
         sequence:
           - create_subtasks: {from: $task, labels: {add: [action:operate, role:operation]}}
@@ -43,9 +47,15 @@ hooks:
     run: {transition: {status: closed}}
     output: transition.json
 
+  - name: complete-split-request
+    on: task.children_completed
+    when: {type: task, status: open, labels: {every: [role:split-request]}}
+    run: {transition: {status: closed}}
+    output: transition.json
+
   - name: workflow-specialist
     on: task.available
-    claim: {type: task, labels: {every: [action:configure], count: 1}}
+    claim: {type: task, labels: {every: [action:configure], none: [manual, execution-failed]}}
     run: {agent: workflow-specialist}
     outcomes:
       - when: {activated: true}
