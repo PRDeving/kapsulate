@@ -6,7 +6,7 @@ import subprocess
 import time
 import uuid
 
-from . import authentication, beads, config, worker, maintenance, notifications, system_agents, tickets
+from . import authentication, beads, config, worker, maintenance, notifications, recovery, system_agents, tickets
 from .config import ASSISTANT, CLASSIFIER, OPERATIONS, SPECIALIST, SYSTEM_OUTPUTS, matches, require, seconds
 from .references import InvalidMention, workflow_mentions
 from .messages import valid_message
@@ -313,10 +313,13 @@ class Engine:
         return self.root
 
     def begin(self, run, hook, issue, recovering=False):
-        folder = self.state / run["run_id"]
+        folder = recovery.folder(self.state, run)
         root = self.run_root(run)
+        suffix = f"-resume-{run['resumes']}" if run.get("resumes") else ""
         action = hook["recovery"] if recovering else hook["run"]
         if not recovering and issue:
+            if "recovery" in hook and run.get("owner"):
+                run["claim_scope"] = recovery.scope(issue)
             beads.publish(issue["id"], self.record(run, "started"))
         if run.get("tickets"):
             tickets.publish_prompts(run)
@@ -335,12 +338,20 @@ class Engine:
                        agents=agents, action=action, event=run.get("event"),
                        timeout=run["timeout"], output=action["output"] if recovering else run["schema"],
                        owner=run["owner"], parent_run_id=run["run_id"],
-                       run_id=run["run_id"] + ("-check" if recovering else ""))
+                       run_id=run["run_id"] + suffix + ("-check" if recovering else ""))
+        if recovering and run.get("interruption"):
+            request["recovery"] = recovery.snapshot(folder, run, hook, task)
+        elif not recovering and run.get("resume"):
+            request["resume"] = run["resume"]
+        run["boot_id"] = recovery.boot_id()
         if not recovering:
             request["ask_fields"] = [step["ask"]["from"] for branch in hook.get("outcomes", [])
                                      for step in config.outcome_steps(branch) if "ask" in step]
         if recovering:
-            folder = folder / "recovery"
+            if run.get("interruption"):
+                run["check_number"] = len(run["interruptions"])
+                request["run_id"] += "-" + str(run["check_number"])
+            folder = folder / self.check_directory(run)
         run["status"] = "recovering" if recovering else "running"
         run["terminal"] = request["run_id"]
         self.store.save(run)
@@ -435,9 +446,13 @@ class Engine:
         self.save_outcome(run)
         self.next_scan = 0
 
+    @staticmethod
+    def check_directory(run):
+        return "recovery-" + str(run["check_number"]) if run.get("check_number") else "recovery"
+
     def attempt_folder(self, run):
-        folder = self.state / run["run_id"]
-        return folder / "recovery" if run["status"] == "recovering" else folder
+        folder = recovery.folder(self.state, run)
+        return folder / self.check_directory(run) if run["status"] == "recovering" else folder
 
     def finish(self, run, live):
         hook = self.hook(run)
@@ -482,24 +497,118 @@ class Engine:
             if time.time() - run["started"] < run["timeout"] + 15 and not (folder / "heartbeat-error.json").exists():
                 return
             subprocess.run(["hc", "kill", run["terminal"]], check=True, timeout=20)
-            record = worker.error("timeout", "Run interrupted")
+            kind = "heartbeat_failed" if (folder / "heartbeat-error.json").exists() else "timeout"
+            record = worker.error(kind, "Run interrupted")
         else:
-            record = worker.error("interrupted", "Terminal exited without a result")
-        run["usage"] = maintenance.collect(folder)
+            record = worker.error(recovery.cause(run, folder), "Terminal exited without a result")
+        run["usage"] = maintenance.collect(self.state / run["run_id"])
         if "result" in record:
             result = record["result"]
             if recovering:
-                if result["status"] == "already_completed":
+                if run.get("interruption"):
+                    self.checked(run, hook, result)
+                elif result["status"] == "already_completed":
                     self.deliver(run, hook, result["result"])
                 else:
                     self.fail(run, worker.error(result["status"], "Checking side effects")["error"])
             else:
                 self.deliver(run, hook, result)
-        elif "recovery" in hook and not recovering:
+        elif (record["error"]["type"] in recovery.INTERRUPTIONS and "recovery" in hook
+              and run.get("owner") and (not recovering or run.get("interruption"))):
+            task = beads.show(run["task"])
+            if task.get("assignee") != run["owner"] or task["status"] != "in_progress":
+                raise beads.Stale(run["task"])
+            if len(run.get("interruptions", [])) >= len(recovery.DELAYS):
+                self.fail(run, worker.error("recovery_exhausted", "Manual intervention required")["error"])
+                return
+            recovery.schedule(run, record["error"]["type"])
+            self.store.save(run)
+        elif "recovery" in hook and not recovering and not hook.get("interruptions_only"):
             run["started"] = time.time()
             self.begin(run, hook, beads.show(run["task"]), True)
         else:
             self.fail(run, record["error"])
+
+    def recover(self, run, revision):
+        """Adopt a previously blocked interruption with a revision-guarded reservation."""
+        hook = self.hook(run)
+        require(hook and "recovery" in hook and "claim" in hook and run["status"] in ("failed", "timeout")
+                and run.get("owner") == run["run_id"] and not run.get("interruption"),
+                "No eligible interruption")
+        require(not self.busy_tickets([run["task"]]) and run["terminal"] not in terminals()
+                and next(r for r in self.store.runs() if r.get("task") == run["task"]
+                         and r["hook"] == run["hook"])["run_id"] == run["run_id"], "Attempt superseded or active")
+        task = beads.show(run["task"])
+        require(str(task["revision"]) == str(revision), "Task changed")
+        recovery.eligible(task, run, hook, blocked=True)
+        path = recovery.folder(self.state, run)
+        recovery.schedule(run, recovery.legacy_cause(run, path), immediate=True)
+        recovery.snapshot(path, run, hook, brief(task))
+        run["claim_scope"] = recovery.scope(task)
+        run["adopt_revision"] = task["revision"]
+        self.store.save(run)
+        self.adopt(run, task)
+        return dict(run_id=run["run_id"], status=run["status"])
+
+    def adopt(self, run, task):
+        # Persist intent before the CAS. A daemon restart can finish either half.
+        if task["status"] == "blocked" and task["revision"] == run["adopt_revision"]:
+            beads.update(task, {"status": "in_progress", "labels": {"remove": ["execution-failed"]}},
+                         assign=run["owner"])
+        elif task.get("assignee") != run["owner"] or task["status"] != "in_progress":
+            raise beads.Stale(run["task"])
+        del run["adopt_revision"]
+        self.store.save(run)
+
+    def recovery_ready(self, run, hook):
+        if self.capacity(hook):
+            return False
+        if run["check_pending"]:
+            return True
+        # A burst of resumes must not fill the node with preparation scripts
+        # queued behind the same saturated agent. Keep these claims waiting
+        # without an open terminal, leaving room for other kinds of work.
+        first = next((stage for stage in run["stages"] if any(stage)), ())
+        active = [r for r in self.store.runs() if r["status"] in ACTIVE and not r.get("monitor")]
+        for name in set(first) - {None}:
+            limit = self.agents()[name].get("limits", {}).get("concurrency")
+            used = sum(name in other.get("agents", []) for other in active)
+            if limit and used + first.count(name) > limit:
+                return False
+        return True
+
+    def check_recovery(self, run, hook):
+        task = beads.show(run["task"])
+        recovery.eligible(task, run, hook, checking=True)
+        require(not self.busy_tickets([run["task"]], exclude=run["run_id"]), "Another worker is active")
+        run["started"] = time.time()
+        run["slots"] = [None]
+        self.begin(run, hook, task, recovering=True)
+
+    def checked(self, run, hook, result):
+        task = beads.show(run["task"])
+        decision = result["status"]
+        recovery.eligible(task, run, hook, checking=decision == "already_completed")
+        recovery.snapshot(recovery.folder(self.state, run), run, hook, brief(task))
+        if decision == "already_completed":
+            self.deliver(run, hook, result["result"])
+        elif decision in ("safe_to_retry", "resume_partial"):
+            run.update(check_pending=False, retry_at=time.time(), status="waiting",
+                       resume=result.get("resume"), recovery_decision=decision)
+            self.store.save(run)
+        else:
+            self.fail(run, worker.error("needs_intervention", result.get("reason", "Unverified effects"))["error"])
+
+    def resume_checked(self, run, hook):
+        task = beads.show(run["task"])
+        recovery.eligible(task, run, hook)
+        require(not self.busy_tickets([run["task"]], exclude=run["run_id"]), "Another worker is active")
+        recovery.snapshot(recovery.folder(self.state, run), run, hook, brief(task))
+        run.pop("interruption")
+        run.pop("check_number", None)
+        run.update(resumes=run.get("resumes", 0) + 1, started=time.time(), slots=run["stages"][0])
+        self.begin(run, hook, task)
+        self.sample_capacity()
 
     def retry(self, run):
         require(not run.get("request_id"), "Review the result and send a new message")
@@ -539,7 +648,20 @@ class Engine:
                     self.finish(run, live)
                 elif run["status"] == "waiting":
                     hook = self.hook(run)
-                    if hook and now >= run["retry_at"] and not self.capacity(hook, run["task"]):
+                    if "adopt_revision" in run:
+                        self.adopt(run, beads.show(run["task"]))
+                    if run.get("interruption"):
+                        require(hook and "recovery" in hook, "Missing recovery hook")
+                        if now >= run["retry_at"] and not self.problem and self.recovery_ready(run, hook):
+                            if run["terminal"] in live:
+                                continue
+                            if run["check_pending"]:
+                                self.check_recovery(run, hook)
+                            else:
+                                self.resume_checked(run, hook)
+                        elif now - self.last_heartbeat > 45:
+                            beads.bd("heartbeat", run["task"], actor=run["owner"], raw=True)
+                    elif hook and now >= run["retry_at"] and not self.capacity(hook, run["task"]):
                         self.retry(run)
                     elif now - self.last_heartbeat > 45:
                         beads.bd("heartbeat", run["task"], actor=run["owner"], raw=True)
@@ -870,7 +992,11 @@ class Engine:
             return {"run_id": self.start(hook, beads.show(args["task"]), manual=True)}
         run = self.store.run(args["run_id"])
         require(run, "Unknown run")
+        if cmd == "recover":
+            return self.recover(run, args["revision"])
         if cmd == "retry":
+            require(not (run["status"] == "waiting" and run.get("interruption")),
+                    "Automatic recovery pending")
             if run["agent"] in self.agent_errors:
                 raise ValueError(self.agent_errors[run["agent"]])
             require(run["status"] in ("failed", "cancelled", "timeout", "invalid_output", "waiting"),

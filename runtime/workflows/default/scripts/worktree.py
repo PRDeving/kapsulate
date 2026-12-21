@@ -6,8 +6,12 @@ from integration import prepare
 from reviews import context
 from initiative import Project, bd, check, records
 
-task = json.load(sys.stdin)["task"]["id"]
+data = json.load(sys.stdin)
+task = data["task"]["id"]
 meta = bd("show", task)[0]["metadata"]
+if data.get("resume"):
+    from interruption import workspace_state
+    check(workspace_state(task, meta) == data["resume"], "Workspace changed after recovery check")
 sources = []
 for name, provider in meta.get("contract_sources", {}).items():
     unit = bd("show", provider)[0]
@@ -23,6 +27,8 @@ for name, provider in meta.get("contract_sources", {}).items():
     sources.append(dict(name=name, unit=provider, cwd=str(source.tree), commit=tip))
 info = prepare(Project(meta["initiative"], meta["repo"]), meta, task)
 info.update(context(meta))
+if data.get("resume"):
+    info["recovery"] = data["resume"]
 if sources:
     info["contracts"] = sources
 if "development" in meta:

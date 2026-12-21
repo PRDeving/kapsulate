@@ -698,6 +698,49 @@ hooks:
         self.assertEqual(run["error"]["type"], "invalid_output")
         self.assertEqual(json.loads(self.cli("logs", run["run_id"])["result.json"])["error"], run["error"])
 
+    def test_interrupted_claim_survives_restart_without_a_second_round(self):
+        workflow = self.root / "workflow"
+        (workflow / "value.json").write_text('{"type":"object","required":["ok"]}')
+        (workflow / "workflow.yaml").write_text("""agents: {}
+hooks:
+  - name: research
+    on: task.available
+    claim: {type: task, labels: {every: [test], count: 1}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
+    run:
+      - {script: interrupt.py, output: value.json}
+      - {script: finish.py, output: value.json}
+    outcomes:
+      - when: {}
+        transition: {status: closed, unassign: true}
+""")
+        script = workflow / "interrupt.py"
+        script.write_text("""#!/usr/bin/env python3
+import json, os, sys, time
+from pathlib import Path
+run = json.load(sys.stdin)["run_id"]
+if "-resume-" not in run:
+    folder = Path(os.environ["KAPSULATE_DATA"]) / "runtime" / run
+    (folder / "heartbeat-error.json").write_text("{}")
+    time.sleep(120)
+print(json.dumps({"ok": True}))
+""")
+        script.chmod(0o755)
+        script = workflow / "finish.py"
+        script.write_text('#!/usr/bin/env python3\nimport json, sys\nprint(json.dumps(json.load(sys.stdin)["input"]))\n')
+        script.chmod(0o755)
+        self.assertTrue(self.cli("reload")["loaded"])
+        task = self.call("bd", "create", "--title", "Interrupt", "--type", "task", "-l", "test", "--silent")
+        self.wait_for(lambda: any(r["status"] == "waiting" for r in self.cli("runs")))
+        run, = self.cli("runs")
+        self.assertEqual(self.cli("explain", task)["task"]["assignee"], run["run_id"])
+        self.assertEqual(run["interruption"], "heartbeat_failed")
+        self.cli("restart")
+        self.wait_for(lambda: self.cli("explain", task)["task"]["status"] == "closed")
+        result, = self.cli("runs")
+        self.assertEqual((result["run_id"], result["resumes"], result["attempt"]), (run["run_id"], 1, 1))
+        self.assertEqual(result["result"], {"ok": True})
+
     def test_recover_after_publication_before_output(self):
         script = self.root / "workflow/scripts/publish.py"
         script.write_text(script.read_text().replace("    print(json.dumps(result))",

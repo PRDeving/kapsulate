@@ -548,7 +548,7 @@ agents:
                     text.replace("runner: codex", "runner: other")]:
             yaml.write_text(bad)
             self.assertTrue(self.engine.reload())
-            self.assertEqual(len(self.engine.config["hooks"]), 24)
+            self.assertEqual(len(self.engine.config["hooks"]), 26)
         yaml.write_text(text)
         self.assertFalse(self.engine.reload())
 

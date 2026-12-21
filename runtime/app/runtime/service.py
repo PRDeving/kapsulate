@@ -154,7 +154,7 @@ def arguments():
     parser = argparse.ArgumentParser(prog="kapsulate-runtime")
     subs = parser.add_subparsers(dest="command", required=True)
     for name in ("status", "start", "stop", "restart", "reload", "monitors", "monitor", "agents", "hooks", "runs",
-                 "logs", "cancel", "retry", "explain", "run", "pause", "resume", "workflow", "stats", "storage", "cleanup",
+                 "logs", "cancel", "retry", "recover", "explain", "run", "pause", "resume", "workflow", "stats", "storage", "cleanup",
                  "specialist", "classifier", "assistant", "operations", "prompt", "send", "notify"):
         sub = subs.add_parser(name)
         if name == "notify":
@@ -167,7 +167,9 @@ def arguments():
             sub.add_argument("--request-id", required=True)
             sub.add_argument("--require-hooks", action="store_true")
             sub.add_argument("--require-workflow", action="store_true")
-        if name in ("logs", "cancel", "retry"):
+        if name == "recover":
+            sub.add_argument("--revision", required=True, type=int)
+        if name in ("logs", "cancel", "retry", "recover"):
             sub.add_argument("run_id")
         if name in ("specialist", "classifier", "assistant", "operations"):
             sub.add_argument("--runner", choices=("claude", "codex"))

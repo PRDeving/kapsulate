@@ -435,10 +435,26 @@ flowchart TD
 `manage()` reconciles persisted state against Herdr and Beads. If a starting
 attempt lacks a task ID, it looks up the run's assignment and verifies ownership.
 It waits for healthy live terminals, collects existing results and records
-`interrupted` for a finished terminal without output.
+`runtime_restarted` when the boot ID changed or `worker_interrupted` for
+a missing worker. A failed renewal records `heartbeat_failed`. Confirmed
+ownership loss leaves the newer reservation untouched.
+
+For a claimed hook with `recovery`, these interruptions retain the same run
+and reservation. A separate budget allows three checks with delays of 30,
+120 and 300 seconds plus up to five seconds of jitter. Capacity and pauses
+apply. Each check receives validated stage results in `recovery.stages`.
+A hook with `interruptions_only: true` only checks these infrastructure
+failures. A real deadline, cancellation or invalid output does not activate it.
+
+The runtime stores resumed worker attempts in `resume-N/`. It verifies
+ownership, eligibility and the original task and pipeline before dispatch.
+A pending resume waits for its first agent to have capacity before opening
+a preparation terminal. A superseded claim becomes stale. Unverified effects and exhausted attempts
+block the ticket for investigation. The original task, review round and
+iteration count are preserved.
 
 On failure a hook with `recovery` runs a `RUN_ID-check` terminal. It can return
-`already_completed`, `safe_to_retry` or `needs_intervention`. A saved
+`already_completed`, `safe_to_retry`, `resume_partial` or `needs_intervention`. A saved
 `delivering` state permits delivery to resume. Interrupted ticket mutations
 require inspection. Pending replies resume from `reply_status`.
 
@@ -464,7 +480,7 @@ has its own reconciliation.
   blocks and unassigns a still-owned task with `execution-failed`. Ownership
   or revision conflicts can leave it `stale` to preserve newer decisions.
 
-Before retrying a waiting run, the engine checks ownership and uses
+Before retrying a waiting provider failure, the engine checks ownership and uses
 `bd reclaim --id ID --assignee RUN_ID --older-than 0s`. A final failure with
 a previous claim requires a blocked unassigned task for retry. Conversations
 with `request_id` require a new message. Unclaimed monitors keep their schedule.
@@ -620,6 +636,7 @@ Use `kapsulate-runtime` inside the node. Queries support `--json`.
 | `send [--json]` | Read stdin and return a task or conversation receipt |
 | `prompt --request-id ID [--require-workflow] [--require-hooks]` | Route stdin using a stable conversation ID and optional constraints |
 | `explain TASK_ID` | Show task, label validity, readiness and matching claim hooks |
+| `recover RUN_ID --revision REV` | Adopt a legacy interrupted execution with an unchanged blocked ticket and retained checkpoints |
 | `cancel RUN_ID`, `retry RUN_ID` | Cancel or request a checked retry |
 | `run AGENT --task TASK_ID --output SCHEMA` | Launch with an explicit or system agent contract |
 

@@ -103,7 +103,13 @@ def integrate(project, meta, commit, approved):
             return commit
         head = project.verify()
         check(project.clean(), "Dirty integration worktree")
-        check(head == setting(project, "Tip"), "Unexpected integration branch history")
+        expected = setting(project, "Tip")
+        if head != expected:
+            # Only finish the exact reviewed fast-forward recorded before a crash.
+            check(setting(project, "Pending") == f"{expected} {commit} {head}",
+                  "Unexpected integration branch history")
+            project.git("merge-base", "--is-ancestor", commit, head)
+            return setting(project, "Tip", head)
         base = project.git("merge-base", head, commit)
         if base == commit:
             return head  # Replay after the merge completed.
@@ -116,6 +122,7 @@ def integrate(project, meta, commit, approved):
             tree = project.git("merge-tree", "--write-tree", head, commit)
             tip = project.git("commit-tree", tree, "-p", head, "-p", commit,
                               "-m", "Integrate reviewed unit " + meta["unit"])
+        setting(project, "Pending", f"{head} {commit} {tip}")
         project.git("-C", project.tree, "merge", "--ff-only", tip)
         check(project.verify() == tip and project.clean(), "Unexpected integration result")
         return setting(project, "Tip", tip)

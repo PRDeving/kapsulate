@@ -139,7 +139,7 @@ def reserve(request, index, deadline):
     from .service import request as control, DAEMON
     while index:
         try:
-            if control(DAEMON, dict(command="_reserve_stage", run_id=request["run_id"], index=index)):
+            if control(DAEMON, dict(command="_reserve_stage", run_id=request.get("parent_run_id", request["run_id"]), index=index)):
                 break
         except (FileNotFoundError, ConnectionError):
             pass  # The supervisor may be restarting the dispatcher.
@@ -161,7 +161,12 @@ def pipeline(folder, request):
         target.mkdir(exist_ok=True)
         payload = dict(request, action=step, output=step["output"], input=value,
                        timeout=remaining, offset=offset)
-        value = check(Path(request["root"]), step["output"], execute(target, payload))
+        resume = request.get("resume") or {}
+        if resume.get("agent_stage") == index and "agent" in step:
+            output = resume["decision"]
+        else:
+            output = execute(target, payload)
+        value = check(Path(request["root"]), step["output"], output)
         save(target / "result.json", value)
         offset += len(waves(step))
     return value
@@ -279,6 +284,9 @@ def execute(folder, request):
         data = {"task": task, "run_id": request["run_id"], "event": request["event"]}
         if "input" in request or not task:
             data.update(payload)
+        for key in ("recovery", "resume"):
+            if key in request:
+                data[key] = request[key]
         return json.loads(invoke([str(script)], json.dumps(data), folder, env, seconds))
     if "transition" in action:
         return {"task_id": task["id"], "transition": action["transition"]}
@@ -335,7 +343,7 @@ def heartbeat(folder, request, stop):
         try:
             beads.bd("heartbeat", request["task"]["id"], actor=request["owner"], raw=True)
         except Exception as exc:
-            save(folder / "heartbeat-error.json", error("claim_lost", exc))
+            save(folder / "heartbeat-error.json", error("heartbeat_failed", exc))
             return
 
 
@@ -365,6 +373,8 @@ def run(folder):
         record = {"result": check(Path(request["root"]), request["output"], result)}
     except authentication.Required as exc:
         record = error("authentication_error", exc)
+    except InterruptedError as exc:
+        record = error("worker_interrupted", exc)
     except (ValidationError, ValueError) as exc:
         record = error("invalid_output", exc)
     except subprocess.TimeoutExpired as exc:

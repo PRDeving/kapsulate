@@ -139,4 +139,7 @@ def validated(publication, heads):
 
 if __name__ == "__main__":
     data = json.load(sys.stdin)
-    print(json.dumps(context(data["task"]["id"])))
+    snapshot = context(data["task"]["id"])
+    if data.get("resume"):
+        check(snapshot["repositories"] == data["resume"]["repositories"], "Validation target changed")
+    print(json.dumps(snapshot))

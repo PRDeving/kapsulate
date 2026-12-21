@@ -346,7 +346,11 @@ def load(root, *, monitor=False, global_limit=6, system=False):
             hooks[name] = h
             continue
         if "recovery" in h:
-            fields(h["recovery"], "script output", ["script", "output"])
+            fields(h["recovery"], "script output interruptions_only", ["script", "output"])
+            if "interruptions_only" in h["recovery"]:
+                require(h["recovery"].pop("interruptions_only") is True and "claim" in h,
+                        "Interrupt recovery requires a claimed task")
+                h["interruptions_only"] = True
             check_action(h["recovery"], root, agents)
         when = h.get("when", {})
         fields(when, "labels type priority status from to agent hook")

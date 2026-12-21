@@ -2,16 +2,43 @@
 """Route findings for an active verification back into its owning unit."""
 import json
 import sys
+import subprocess
 
-from initiative import bd, check, records
+from initiative import bd, check, command, records
 from tickets import Children
+
+
+def track(report, target):
+    links = bd("show", report)[0].get("dependencies", [])
+    if not any(d["id"] == target and d["dependency_type"] == "blocks" for d in links):
+        command("bd", "dep", "add", report, target)
+
+
+def recommend(task, blocked, result):
+    target = blocked["id"]
+    if "execution-failed" in blocked["labels"]:
+        attempts = json.loads(command("kapsulate-runtime", "runs", "--json"))
+        latest = next((r for r in attempts if r.get("task") == target and r.get("owner")), None)
+        if latest:
+            try:
+                command("kapsulate-runtime", "recover", latest["run_id"],
+                        "--revision", str(blocked["revision"]), "--json")
+            except subprocess.CalledProcessError:
+                pass
+            else:
+                track(task["id"], target)
+                return dict(result, action="recovering")
+    return dict(result, action="needs_input",
+                question="Automatic recovery could not confirm a safe retry. How should this task proceed?")
 
 
 def resolve(task, result):
     info = task.get("metadata") or {}
     target = info.get("blocked_task")
-    if result["action"] != "fix" or not target:
+    if result["action"] not in ("retry", "resume", "fix"):
         return result
+    if not target:
+        return result if result["action"] == "fix" else dict(result, action="blocked")
     if not info.get("checksum"):
         return dict(action="blocked", summary="Legacy report requires confirmation.", fixes=[], question=None)
     origin = info["kapsulate_origin"]
@@ -21,6 +48,8 @@ def resolve(task, result):
     meta = blocked.get("metadata") or {}
     if blocked["status"] != "blocked" or blocked["updated_at"] != info["blocked_at"]:
         return dict(action="dismiss", summary="The block changed during investigation.", fixes=[], question=None)
+    if result["action"] in ("retry", "resume"):
+        return recommend(task, blocked, result)
     if not meta.get("initiative") and "role:initiative" not in blocked.get("labels", []):
         return result
     # Failed tools, merge conflicts and exhausted recoveries need an explicit

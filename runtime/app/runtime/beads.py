@@ -149,7 +149,7 @@ def claim(selector, owner, candidates):
     return show(rows[0]["id"]) if rows else None
 
 
-def update(task, transition, owner=None, *, actor=None):
+def update(task, transition, owner=None, *, actor=None, assign=None):
     assignee = task.get("assignee", "")
     if owner and (assignee != owner or task["status"] != "in_progress"):
         raise Stale(task["id"])
@@ -160,6 +160,8 @@ def update(task, transition, owner=None, *, actor=None):
     if "defer" in transition:
         until = datetime.now(timezone.utc) + timedelta(seconds=seconds(transition["defer"]))
         args.extend(["--defer", until.isoformat(timespec="seconds")])
+    if assign:
+        args.extend(["--assignee", assign])
     if transition.get("unassign"):
         args.extend(["--assignee", ""])
     before = set(task.get("labels", []))

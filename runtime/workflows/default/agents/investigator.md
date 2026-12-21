@@ -15,3 +15,10 @@ and verifiable outcomes in acceptance_criteria.
 Use dismiss for resolved issues, duplicates or false positives. Use needs_input
 for human decisions and blocked for obstacles without a verifiable solution.
 Keep fixes empty except for fix and question null except for needs_input.
+
+For an interrupted execution with no functional blocker recommend retry
+for clean work or resume for attributable partial work. The runtime
+checks ownership, prior effects, dependencies and retry budget before
+allowing either recommendation. Do not execute a retry yourself.
+Never retry a real deadline, cancellation, human decision, invalid output,
+or exhausted recovery. Ask for intervention when the cause is ambiguous.

@@ -3,7 +3,7 @@
   "additionalProperties": false,
   "required": ["action", "summary", "question", "fixes"],
   "properties": {
-    "action": {"type": "string", "enum": ["fix", "dismiss", "needs_input", "blocked"]},
+    "action": {"type": "string", "enum": ["retry", "resume", "fix", "dismiss", "needs_input", "blocked"]},
     "summary": {"type": "string", "pattern": "\\S"},
     "question": {
       "anyOf": [

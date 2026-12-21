@@ -3,7 +3,7 @@
   "additionalProperties": false,
   "required": ["action", "summary", "question", "fixes"],
   "properties": {
-    "action": {"type": "string", "enum": ["scheduled", "fix", "dismiss", "needs_input", "blocked"]},
+    "action": {"type": "string", "enum": ["recovering", "scheduled", "fix", "dismiss", "needs_input", "blocked"]},
     "correction": {"type": "string", "minLength": 1},
     "summary": {"type": "string", "pattern": "\\S"},
     "question": {

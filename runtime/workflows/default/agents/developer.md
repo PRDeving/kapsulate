@@ -30,3 +30,11 @@ tickets for this unit together. Never close or edit them. Return evidence
 with exactly one {id, result} per acceptance case ID and per open finding
 ticket ID, recording actual commands and observed results. Use [] for
 blocked or needs_input when evidence is unavailable.
+
+When recovery.mode is partial, inspect the staged and unstaged diffs and
+read the listed untracked files before editing. Preserve all prior work.
+Continue the same assignment from recovery.start. Never reset, discard,
+or replace the partial work. If ownership is unclear, stop as blocked.
+When recovery.mode is committed, inspect the existing commit and rerun
+the required checks to reconstruct evidence. Keep that commit unchanged.
+Do not amend it or create another commit. Report blocked if it is incomplete.

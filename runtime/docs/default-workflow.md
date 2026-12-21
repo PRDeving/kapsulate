@@ -6,10 +6,10 @@ New nodes copy the `simple` workflow from the image. Start with an unlabeled
 task such as `bd create --type task --title "Add search"`. System agents can
 also run on nodes without repositories.
 
-## The 24 hooks
+## The 26 hooks
 
 The first six [engine hooks](../app/runtime/engine.yaml) run independently
-of the eighteen hooks in the [editable template](#template-configuration).
+of the twenty hooks in the [editable template](#template-configuration).
 Action selectors use `task.available` and `claim`. The four parent completion
 hooks use `task.children_completed` on an open parent.
 
@@ -23,6 +23,8 @@ hooks use `task.children_completed` on an open parent.
 | `workflow-specialist` | `action:configure` without `manual` or `execution-failed` | Apply and validate automation changes |
 | `initialize-task` | Only `action:initialize` | [Create research, planning and expansion tasks](../workflows/default/scripts/initialize.py) |
 | `correct-unit` | `action:correct` | [Schedule a new round](../workflows/default/scripts/correct.py) and reuse the publication |
+| `escalate-report` | A technical investigation becomes blocked | Ask for human guidance on the same report |
+| `confirm-recovery` | `action:confirm-recovery` | Close the original report after the recovered ticket closes |
 | `investigate` | `action:investigate` | Investigate, propose fixes, dismiss or ask for help |
 | `research` | `action:research` | Inventory observable behavior, consumers, tests and risks |
 | `assess` | `action:assess` | Audit a specific plan revision |
@@ -128,6 +130,27 @@ round before closing the failed verification. The latest approval is still
 required. Another exhausted recovery, a conflict or a technical failure
 requires intervention. Independent findings outside an initiative still
 go through classification.
+
+### Interrupted work
+
+The [interruption policy](../workflows/default/scripts/interruption.py) checks
+saved stages before the runtime admits more work. Planning reuses a saved
+agent decision. Graph expansion and verification replay keyed writes, including
+finding transitions and integration of the exact reviewed commit. Validation
+checks the entire set of repository revisions and reuses recorded findings.
+Publication retains its separate GitHub reconciliation.
+
+Development checks the prepared worktree, recorded starting commit and literal
+write paths. A private, attributable partial edit can resume after another
+fingerprint check. A single in-scope commit can have evidence reconstructed
+without editing it. Reviews must still match the delivered run and commit.
+Unmerged files, unexpected work or changed revisions require intervention.
+
+An investigator may recommend `retry` or `resume`. The dispatcher independently
+checks the recorded failure, claim, task revision and retry budget. A report
+waiting for a recovered task uses a blocking edge and `confirm-recovery`.
+An unsafe recommendation becomes a human question. No new report is created
+for a waiting claim.
 
 ## Lifecycle of an initiative
 
@@ -297,6 +320,7 @@ hooks:
   - name: initialize-task
     on: task.available
     claim: {type: task, labels: {every: [action:initialize], count: 1}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/initialize.py
         output: schemas/initialize.json
@@ -308,6 +332,7 @@ hooks:
     on: task.available
     claim: {type: task, labels: {every: [action:correct]}}
     limits: {concurrency: 1}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/correct.py
         output: schemas/correction.json
@@ -317,17 +342,44 @@ hooks:
       - when: {status: waiting}
         transition: {status: open, unassign: true}
 
+  - name: escalate-report
+    on: task.entered
+    when: {status: blocked, labels: {every: [source:blocked-tasks, unblock], none: [manual]}}
+    run:
+      - script: scripts/escalate-report.py
+        output: schemas/resolution.json
+    outcomes:
+      - when: {action: needs_input}
+        ask: {from: question}
+      - when: {action: dismiss}
+        noop: true
+
+  - name: confirm-recovery
+    on: task.available
+    claim: {type: task, labels: {every: [action:confirm-recovery, unblock]}}
+    run:
+      - script: scripts/confirm-recovery.py
+        output: schemas/resolution.json
+    outcomes:
+      - when: {action: dismiss}
+        transition: {status: closed, unassign: true}
+      - when: {action: blocked}
+        transition: {status: blocked, unassign: true}
+
   - name: investigate
     on: task.available
     claim:
       type: task
       labels: {every: [action:investigate]}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - agent: investigator
         output: schemas/investigation.json
       - script: scripts/resolve.py
         output: schemas/resolution.json
     outcomes:
+      - when: {action: recovering}
+        transition: {status: open, unassign: true, labels: {remove: [action:investigate, execution-failed], add: [action:confirm-recovery]}}
       - when: {action: scheduled}
         transition: {status: closed, unassign: true}
       - when: {action: fix}
@@ -344,6 +396,7 @@ hooks:
   - name: research
     on: task.available
     claim: {type: task, labels: {every: [action:research]}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - agent: researcher
         output: schemas/research.json
@@ -354,6 +407,7 @@ hooks:
   - name: assess
     on: task.available
     claim: {type: task, labels: {every: [action:assess]}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/plan-context.py
         output: schemas/plan-context.json
@@ -374,6 +428,7 @@ hooks:
   - name: judge-plan
     on: task.available
     claim: {type: task, labels: {every: [action:judge-plan]}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/plan-context.py
         output: schemas/plan-context.json
@@ -394,6 +449,7 @@ hooks:
   - name: arbitrate
     on: task.available
     claim: {type: task, labels: {every: [action:arbitrate]}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - agent: arbitrator
         output: schemas/arbitration.json
@@ -410,6 +466,7 @@ hooks:
     claim:
       type: task
       labels: {every: [action:plan]}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - agent: planner
         output: schemas/planning.json
@@ -428,6 +485,7 @@ hooks:
   - name: expand
     on: task.available
     claim: {type: task, labels: {every: [action:expand]}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/expand.py
         output: schemas/expand.json
@@ -444,6 +502,7 @@ hooks:
     claim:
       type: task
       labels: {every: [action:develop]}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/worktree.py
         output: schemas/worktree.json
@@ -466,6 +525,7 @@ hooks:
       type: task
       labels: {every: [action:review]}
     limits: {max_runs_per_task: 5}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/worktree.py
         output: schemas/worktree.json
@@ -487,6 +547,7 @@ hooks:
   - name: verify
     on: task.available
     claim: {type: task, labels: {every: [action:verify]}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/verify.py
         output: schemas/verify.json
@@ -513,6 +574,7 @@ hooks:
   - name: validate-integration
     on: task.available
     claim: {type: task, labels: {every: [action:validate]}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/validation.py
         output: schemas/validation-context.json
