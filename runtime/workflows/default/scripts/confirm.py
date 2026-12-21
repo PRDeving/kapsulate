@@ -18,10 +18,10 @@ def confirm(task):
           and info["publication"] == meta["publication"] and info["initiative"] == meta["initiative"],
           "Notification does not match the cleanup ticket")
     if ticket["status"] != "deferred" or ticket.get("assignee"):
-        return dict(status="stale", cleanup=target)
+        return dict(status="stale", cleanup=target, summary=f"Ignored an outdated merge notice for {target}.")
     command("bd", "update", target, "--if-status", "deferred", "--if-assignee", "",
             "--if-revision", str(ticket["revision"]), "--status", "open")
-    return dict(status="released", cleanup=target)
+    return dict(status="released", cleanup=target, summary=f"Released cleanup task {target} after merge.")
 
 
 if __name__ == "__main__":

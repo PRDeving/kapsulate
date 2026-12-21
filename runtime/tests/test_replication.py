@@ -56,6 +56,40 @@ class BoardEvents(unittest.TestCase):
         self.assertIsNone(patches["task.changed"]["question_options"])
         self.assertIsNone(patches["task.changed"]["question_version"])
 
+    def test_only_the_closing_run_summary_survives_reconciliation_and_archive(self):
+        self.write("create")
+        run = dict(run_id="run-close", task=self.issue["id"], hook="develop", status="completed",
+                   result=dict(summary="Fixed the parser.\nAll tests pass.", evidence="private"))
+        self.store.save(run)
+        self.store.save(dict(run, run_id="run-other", result=dict(summary="Unrelated")))
+        self.assertNotIn("result", self.patches()["run.completed"])
+        self.issue.update(status="closed", closed_at="today")
+        self.write(actor="run-close")
+        self.assertEqual(self.patches(), {"task.transitioned": {
+            "from": "open", "to": "closed", "closed_at": "today", "resolution": run["result"]["summary"]}})
+        self.store.archive(run)
+        self.store.reconcile({}, [self.issue], set())
+        self.assertEqual({"run.deleted": {}}, self.patches())
+        self.issue.update(status="open")
+        del self.issue["closed_at"]
+        self.write()
+        self.assertIsNone(self.patches()["task.transitioned"]["resolution"])
+        self.issue.update(status="closed", close_reason="Superseded")
+        self.write(actor="user")
+        self.assertNotIn("resolution", self.patches()["task.transitioned"])
+
+    def test_no_resolution_from_incomplete_or_unrelated_runs(self):
+        self.write("create")
+        for status, task in (("delivering", self.issue["id"]), ("failed", self.issue["id"]), ("completed", "other")):
+            with self.subTest(status=status, task=task):
+                self.store.save(dict(run_id="run-1", hook="plan", status=status, task=task,
+                                     result=dict(summary="Not a resolution")))
+                self.issue.update(status="closed")
+                self.write(actor="run-1")
+                self.assertNotIn("resolution", self.patches()["task.transitioned"])
+                self.issue.update(status="open")
+                self.write()
+
     def test_repair_after_gap_and_indirect_dependency_changes(self):
         self.store.reconcile({}, [self.issue], {"kapsulate-42"})
         self.assertTrue(self.patches()["task.created"]["available"])

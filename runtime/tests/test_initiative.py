@@ -161,6 +161,20 @@ class InitiativeTest(unittest.TestCase):
             self.assertIn("Show current size", call.kwargs["brief"][0])
             self.assertIn("Allow automatic size", call.kwargs["brief"][0])
 
+    def test_unit_resolution_uses_the_accepted_round(self):
+        checks = [dict(id=str(i), labels=["action:verify"], metadata={"round": i}, status="closed")
+                  for i in (2, 1)]
+        with patch.object(verify, "integrate", return_value="b"*40), \
+                patch.object(verify, "approved", return_value=(project("api"), "a"*40, True)), \
+                patch.object(verify, "bd", return_value=[checks[0]]):
+            proof = verify.verify("2")
+        with patch.object(complete, "bd", side_effect=[[dict(labels=["role:unit"])], checks]), \
+                patch.object(complete, "records", return_value={"verify": {"result": proof}}) as records:
+            result = complete.complete("u")
+        records.assert_called_once_with("2")
+        self.assertIn("b"*40, result["summary"])
+        self.assertEqual("accepted", result["status"])
+
     def test_manual_close_without_verified_last_round_cannot_accept_unit(self):
         checks = [dict(id=str(i), labels=["action:verify"], metadata={"round": i}, status="closed")
                   for i in (2, 1)]

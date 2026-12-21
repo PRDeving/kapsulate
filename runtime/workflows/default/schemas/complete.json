@@ -3,6 +3,7 @@
   "additionalProperties": false,
   "required": ["status", "evidence"],
   "properties": {
+    "summary": {"type": "string", "minLength": 1},
     "status": {"enum": ["accepted", "blocked"]},
     "evidence": {"type": ["string", "null"]}
   }

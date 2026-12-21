@@ -149,7 +149,7 @@ def claim(selector, owner, candidates):
     return show(rows[0]["id"]) if rows else None
 
 
-def update(task, transition, owner=None):
+def update(task, transition, owner=None, *, actor=None):
     assignee = task.get("assignee", "")
     if owner and (assignee != owner or task["status"] != "in_progress"):
         raise Stale(task["id"])
@@ -173,7 +173,7 @@ def update(task, transition, owner=None):
         # bd 1.4 requires a field mutation for CAS, even on a labels-only change.
         if "status" not in transition and not transition.get("unassign"):
             args.extend(["--status", task["status"]])
-        bd(*args, actor=owner or "kapsulate-runtime", raw=True)
+        bd(*args, actor=owner or actor or "kapsulate-runtime", raw=True)
 
 
 def acceptance_args(item):
@@ -443,4 +443,9 @@ def apply(task_id, run_id, action, result, owner=None, guard=None, run=None):
             return split_request(task, run_id, result["responsibilities"])
         return split(task_id, run_id, result[options["from"]], options)
     else:
-        update(task, action["transition"], owner)
+        # A parent can close without a claim. Identify its closing run in the journal too.
+        transition = action["transition"]
+        if not owner and transition.get("status") == "closed":
+            update(task, transition, actor=run_id)
+        else:
+            update(task, transition, owner)

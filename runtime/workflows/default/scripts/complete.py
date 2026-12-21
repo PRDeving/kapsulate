@@ -15,7 +15,8 @@ def complete(task):
         last = max(checks, key=lambda c: c["metadata"].get("round", 0))
         result = records(last["id"]).get(hook, {}).get("result", {})
         if result.get("status") == expected:
-            return dict(status="accepted", evidence=last["id"])
+            return dict(status="accepted", evidence=last["id"],
+                        summary=result.get("summary") or f"Accepted based on {last['id']}.")
     return dict(status="blocked", evidence=None)
 
 

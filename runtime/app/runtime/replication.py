@@ -13,8 +13,17 @@ RUN_FIELDS = """run_id task tickets hook status agents agent slots stages starte
 FLAGS = ("available", "is_blocked", "children_done")
 
 
-def task_view(issue, previous, reconciled):
+def task_view(issue, previous, reconciled, closing_run=None):
     view = {key: issue[key] for key in TASK_FIELDS if key in issue}
+    if issue.get("status") == "closed" and issue.get("issue_type") != "question":
+        if closing_run and closing_run.get("task") == issue["id"] and closing_run["status"] == "completed":
+            result = closing_run.get("result")
+            summary = result.get("summary") if isinstance(result, dict) else None
+            if isinstance(summary, str) and summary.strip():
+                view["resolution"] = summary.strip()
+        elif previous.get("resolution") and previous.get("closed_at") == issue.get("closed_at"):
+            # List snapshots and later edits don't carry the journal actor.
+            view["resolution"] = previous["resolution"]
     view.update(binary_question(issue))
     view["labels"] = sorted(set(issue.get("labels") or []))
     # Journal rows lack the dependency graph and ready queue.
@@ -52,7 +61,7 @@ def task_changes(before, after):
     if "close_reason" in changes and after.get("issue_type") == "question" and after.get("status") == "closed":
         result["task.answered"] = {"close_reason": changes.pop("close_reason")}
     if "task.transitioned" in result:
-        for key in ("closed_at", "close_reason"):
+        for key in ("closed_at", "close_reason", "resolution"):
             if key in changes:
                 result["task.transitioned"][key] = changes.pop(key)
     if result and "updated_at" in changes:

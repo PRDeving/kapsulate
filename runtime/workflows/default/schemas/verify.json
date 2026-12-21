@@ -3,6 +3,7 @@
   "additionalProperties": false,
   "required": ["status", "repo", "source_commit"],
   "properties": {
+    "summary": {"type": "string", "minLength": 1},
     "status": {"enum": ["approved", "corrections", "blocked"]},
     "reason": {"type": "string"},
     "integrated_commit": {"type": "string", "pattern": "^[a-f0-9]{40}([a-f0-9]{24})?$"},

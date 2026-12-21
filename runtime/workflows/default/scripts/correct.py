@@ -92,7 +92,7 @@ def schedule(task):
     if superseded:
         command("bd", "update", superseded["id"], "--if-status", "blocked", "--if-assignee", "",
                 "--if-revision", str(superseded["revision"]), "--status", "closed")
-    return dict(status="scheduled", unit=unit["id"])
+    return dict(status="scheduled", unit=unit["id"], summary=f"Scheduled corrections for {unit['id']}.")
 
 
 if __name__ == "__main__":

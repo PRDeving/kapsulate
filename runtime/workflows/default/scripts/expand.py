@@ -41,7 +41,8 @@ def expand(task):
     cleanup = tickets.add("cleanup", "action:cleanup", "Clean up · " + title,
                           dict(shared, publication=publication), [publication], status="deferred",
                           brief=briefs.cleanup(root, publication))
-    return dict(units=units, validation=validation, publication=publication, cleanup=cleanup)
+    return dict(units=units, validation=validation, publication=publication, cleanup=cleanup,
+                summary=f"Scheduled work for {', '.join(units)} followed by validation, publication and cleanup.")
 
 
 if __name__ == "__main__":

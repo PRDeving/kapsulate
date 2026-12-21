@@ -3,6 +3,7 @@
   "additionalProperties": false,
   "required": ["status", "unit"],
   "properties": {
+    "summary": {"type": "string", "minLength": 1},
     "status": {"enum": ["scheduled", "waiting"]},
     "unit": {"type": "string", "minLength": 1}
   }

@@ -296,6 +296,12 @@ returns validated JSON. `output` describes functional results. Technical
 errors follow the common failure schema. Invalid output cannot trigger a
 functional outcome.
 
+When a hook closes a task, its final top-level `summary` string is visible
+to operators as the task resolution. Write it for the person who requested
+the work. Keep secrets, prompts and logs out of it. The runtime links the
+closure to the completed run using the Beads journal actor and task ID.
+Reopening the task clears the resolution. Questions use the recorded answer.
+
 | Executor | Contract |
 | --- | --- |
 | Agent | Herdr runs an adapter using Codex `--output-schema` or Claude Code `--json-schema` in print mode. The worker reads `last.json` or `structured_output` respectively. |

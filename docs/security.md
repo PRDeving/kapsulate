@@ -216,7 +216,7 @@ files or administrative functions. Evaluate the permissions behind each service.
 | Guest disk | Checkouts, runner profiles, Beads tickets, SQLite state and [worker files](../runtime/docs/runtime.md#the-worker-and-its-files) including prompts, results and diagnostics. |
 | Host | `~/.kapsulate` by default contains disks, keys, seed data, queued commands, console logs and the [event journal](../kapsulated/README.md#metrics-and-event-transport). [Hibernation](../kapsulated/README.md#qemu-hibernation) can save credentials from memory to disk. |
 | Model providers, Git and other services | Requests made by guest tools, including any code or data the tools send. Provider permissions and retention policies apply. |
-| Linked Cloud account | Inventory and [replicated events](../runtime/README.md#event-delivery) can include task descriptions, acceptance criteria, comments, answers and notifications. The standard journal excludes raw terminal logs. Anything copied into a task or notification may still travel with it. |
+| Linked Cloud account | Inventory and [replicated events](../runtime/README.md#event-delivery) can include task descriptions, acceptance criteria, comments, answers, closing summaries and notifications. The standard journal excludes raw terminal logs. Anything copied into a task, summary or notification may still travel with it. |
 
 A command timeout can leave work queued. Check [task history](../skills/kapsulate/references/tasks.md)
 before resending. A second submission has a new ID and may repeat an external action.
