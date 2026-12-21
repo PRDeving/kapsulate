@@ -24,3 +24,9 @@ the check and observed result for each case ID in tests. On corrections,
 trace every outstanding finding to its cause, fix the entire affected class
 within scope and retest sibling cases and previously passing behavior.
 Explain which evidence resolves each finding, including earlier rounds.
+
+The prepared finding_tickets are passive defect records. Address all open
+tickets for this unit together. Never close or edit them. Return evidence
+with exactly one {id, result} per acceptance case ID and per open finding
+ticket ID, recording actual commands and observed results. Use [] for
+blocked or needs_input when evidence is unavailable.

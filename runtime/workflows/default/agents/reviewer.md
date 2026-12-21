@@ -30,3 +30,17 @@ on the first pass, even after finding a blocker. Return assessments with
 one entry per case ID and concrete evidence. Repeat the full matrix on
 corrections and reconcile earlier findings. Follow the code-review skill
 for finding categories. Never defer a known defect to another round.
+
+Review finding_tickets individually. Account for every open ticket exactly
+once in resolved (ticket and verification evidence), or findings with its
+ticket ID and category unresolved. An unrelated defect on the same case
+needs its own entry with ticket null. Reuse a closed ID only for the same
+defect recurring on its original case, with category reopened. For a new
+defect use initial on a previously unassessed case, otherwise missed or
+regression with justification citing why it escaped review or the change
+introducing it. Use missed for historical defects without a ticket. Give
+one entry per actionable defect, with severity, reproduction in detail,
+justification and precise resolution criteria. Group related checks but
+keep distinct defects separate. Keep optional suggestions in summary.
+Respect arbitration decisions, escalating contradictions as blocked.
+Only the workflow writes Beads. Never edit tickets.

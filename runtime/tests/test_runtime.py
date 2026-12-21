@@ -321,10 +321,10 @@ agents:
             "classify": dict(route="needs_input", responsibilities=[]),
             "operate": dict(status="needs_input", evidence=None),
             "investigate": dict(action="needs_input", fixes=[]),
-            "plan": dict(action="needs_input", repo=None, title="Plan", acceptance_criteria=[], acceptance_matrix=[], subtasks=[]),
-            "develop": dict(status="needs_input", repo=".", tests=[], source_branch=None,
+            "plan": dict(action="needs_input", repo=None, title="Plan", exclusions=[], acceptance_criteria=[], acceptance_matrix=[], subtasks=[]),
+            "develop": dict(status="needs_input", repo=".", tests=[], evidence=[], source_branch=None,
                             target_branch=None, source_commit=None),
-            "review": dict(verdict="needs_input", repo=".", reviewed_commit="", reviewed_run="run", findings=[], assessments=[]),
+            "review": dict(verdict="needs_input", repo=".", reviewed_commit="", reviewed_run="run", findings=[], resolved=[], assessments=[]),
         }
         for name, result in examples.items():
             hook = self.engine.config["hooks"][name]
@@ -548,7 +548,7 @@ agents:
                     text.replace("runner: codex", "runner: other")]:
             yaml.write_text(bad)
             self.assertTrue(self.engine.reload())
-            self.assertEqual(len(self.engine.config["hooks"]), 20)
+            self.assertEqual(len(self.engine.config["hooks"]), 23)
         yaml.write_text(text)
         self.assertFalse(self.engine.reload())
 
@@ -765,10 +765,10 @@ agents:
 
     def test_split_requires_nonempty_descriptions_and_criteria_per_unit(self):
         unit = dict(key="a", title="Search", repo=".", description="Filter by title",
-                    acceptance_matrix=[dict(criterion=1, scenario="Search", expected="Match", check="Query")],
-                    acceptance_criteria=["Only matching results appear"], write_paths=[], provides_contracts=[], requires_contracts=[], depends_on=[])
+                    acceptance_matrix=[dict(inventory_id="i", criterion=1, scenario="Search", expected="Match", check="Query")],
+                    dependency_reasons=[], acceptance_criteria=["Only matching results appear"], write_paths=[], provides_contracts=[], requires_contracts=[], depends_on=[])
         plan = dict(title="Search", action="split", repo=".", summary="Filter and sort",
-                    question=None, acceptance_matrix=[], acceptance_criteria=["Results match the query"])
+                    question=None, exclusions=[], acceptance_matrix=[], acceptance_criteria=["Results match the query"])
         for update in ({}, {"description": " "}, {"acceptance_criteria": []}, {"acceptance_criteria": [" "]}):
             current = dict(unit, **update)
             if not update:
@@ -777,12 +777,12 @@ agents:
                 worker.check(self.template, "schemas/planning.json", dict(plan, subtasks=[unit, current]))
 
     def test_functional_constraints_enforced_after_runner(self):
-        plan = dict(title="Feature", action="implement", repo=".", question=None, summary="plan", subtasks=[],
+        plan = dict(title="Feature", action="implement", repo=".", question=None, summary="plan", exclusions=[], subtasks=[],
                     acceptance_criteria=["result"],
-                    acceptance_matrix=[dict(criterion=1, scenario="Run", expected="result", check="test")])
-        dev = dict(status="implemented", repo="app", summary="ok", tests=["pytest"], source_branch="x",
+                    acceptance_matrix=[dict(inventory_id="i", criterion=1, scenario="Run", expected="result", check="test")])
+        dev = dict(status="implemented", repo="app", summary="ok", evidence=[], tests=["pytest"], source_branch="x",
                    target_branch="main", source_commit="a"*40, question=None)
-        review = dict(verdict="approved", question=None, repo="app", summary="ok", findings=[],
+        review = dict(verdict="approved", question=None, repo="app", summary="ok", resolved=[], findings=[],
                       assessments=[dict(case_id="C1", outcome="passed", evidence="test")],
                       reviewed_run="run-x", reviewed_commit="a"*40)
         cases = [("planning", plan, [dict(acceptance_matrix=[]), dict(repo=None), dict(repo="../app"), dict(action="split"),

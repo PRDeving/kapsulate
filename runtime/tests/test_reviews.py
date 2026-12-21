@@ -17,8 +17,9 @@ def row(n, scenario):
 
 
 def report(category=None):
-    findings = [dict(case_id="C1", category=category, detail="Permission bypass")] if category else []
-    return dict(repo=".", reviewed_run="run", reviewed_commit="a"*40, summary="Checked access",
+    findings = [dict(case_id="C1", category=category, detail="Permission bypass", severity="major",
+                     resolution="Reject request", justification="Observed success", ticket=None)] if category else []
+    return dict(repo=".", reviewed_run="run", reviewed_commit="a"*40, summary="Checked access", resolved=[],
                 verdict="changes_requested" if findings else "approved", question=None, findings=findings,
                 assessments=[dict(case_id="C1", outcome="failed" if findings else "passed", evidence="GET /"),
                              dict(case_id="C2", outcome="passed", evidence="POST /")])
@@ -63,7 +64,7 @@ class ReviewTests(unittest.TestCase):
 
     def test_late_defects_remain_blocking_and_require_classification(self):
         first = report("initial")
-        for value, history in [(first, []), (report("unresolved"), [first]),
+        for value, history in [(first, []),
                                (report("missed"), [report()]), (report("regression"), [first, report()]),
                                (report(), [first])]:
             worker.check(FLOW, "schemas/review.json", value)

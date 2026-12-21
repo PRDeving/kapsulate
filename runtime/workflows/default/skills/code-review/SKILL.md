@@ -43,3 +43,8 @@ or missed for an older defect discovered late. Cite the earlier commit or
 finding and explain why a late defect escaped review. Recheck earlier
 findings against the current commit. Report real defects even when missed
 previously. Keep optional improvements in the summary.
+
+Group the explanation of shared causes in summary. Keep individual defects
+separate in findings. Compare the ticket ID, case and original reproduction
+before declaring a defect unresolved. Use reopened when the same previously
+closed defect recurs. Validate the developer's evidence independently.

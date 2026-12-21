@@ -3,9 +3,11 @@ import json
 import subprocess
 import sys
 
-from initiative import approved, bd
+import arbitrate
+import findings
+from initiative import approved, bd, check, records
 from integration import integrate
-from tickets import create_round
+from tickets import Children
 
 MAX_ROUNDS = 5
 
@@ -13,7 +15,14 @@ MAX_ROUNDS = 5
 def verify(task):
     project, commit, valid = approved(task)
     meta = bd("show", task)[0]["metadata"]
+    report = records(meta["review"])["review"]["result"]
     try:
+        check(report["verdict"] == ("approved" if valid else "changes_requested")
+              and report["reviewed_commit"] == commit, "Review is stale or incomplete")
+        batch = findings.apply(Children(meta["unit"]), meta, report) if "resolved" in report else []
+        active = findings.inventory(bd("children", meta["unit"]) or [])
+        check({t["id"] for t in active if t["status"] != "closed"} == set(batch),
+              "Unaccounted finding tickets")
         integrated = integrate(project, meta, commit, valid)
     except (ValueError, subprocess.CalledProcessError) as error:
         return dict(status="blocked", repo=project.name, source_commit=commit,
@@ -23,11 +32,12 @@ def verify(task):
                     summary=f"Approved and integrated the changes in commit {integrated}.")
     if meta["round"] - meta.get("first_round", 1) + 1 >= MAX_ROUNDS:
         return dict(status="blocked", repo=project.name, source_commit=commit)
-    unit = bd("show", meta["unit"])[0]
-    correction = bd("show", meta["correction"])[0] if meta.get("correction") else None
-    create_round(unit, meta["round"] + 1, [task], meta["review"],
-                 correction=correction, first_round=meta.get("first_round"))
-    return dict(status="corrections", repo=project.name, source_commit=commit,
+    if batch and meta["round"] > meta.get("first_round", 1):
+        arbitration = arbitrate.request(task, meta, batch, commit)
+        return dict(status="corrections", repo=project.name, source_commit=commit,
+                    batch=batch, arbitration=arbitration, summary="Pending independent arbitration " + arbitration)
+    arbitrate.schedule(meta, task, batch)
+    return dict(status="corrections", repo=project.name, source_commit=commit, batch=batch,
                 summary=f"Requested corrections for {commit} and scheduled another review round.")
 
 

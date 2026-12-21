@@ -66,8 +66,12 @@ def finish(task, report):
     if report["verdict"] != "changes_requested":
         return result
     units = {u["id"]: u for u in snapshot["units"]}
-    fixes = {item["unit"]: item for item in report["fixes"]}
-    if (not fixes or len(fixes) != len(report["fixes"]) or not fixes.keys() <= set(units)
+    fixes = {}
+    for item in report["fixes"]:
+        group = fixes.setdefault(item["unit"], [])
+        if item not in group:
+            group.append(item)
+    if (not fixes or not fixes.keys() <= set(units)
             or not report["checks"] or any(heads.get(c["repo"]) != c["commit"] for c in report["checks"])):
         return dict(result, summary="Missing evidence, stale revisions or unknown correction target")
     prior = records(task).get("validate-integration", {}).get("result", {})
@@ -82,17 +86,20 @@ def finish(task, report):
     for unit in units:
         if unit not in fixes:
             continue
-        fix = fixes[unit]
+        group = fixes[unit]
         deps = []
         for parent in units[unit].get("prerequisites", []):
             if parent in fixes:
                 # The request first reopens its unit. Both must finish before
                 # correcting a dependent consumer, including across repositories.
                 deps.extend([requests[parent], parent])
-        request = requests[unit] = Children(unit).add("integration-" + key, "action:correct",
-                                     "Integrated validation · " + fix["title"],
-                                     dict(initiative=snapshot["initiative"], unit=unit, validation=task), deps,
-                                     brief=(fix["description"] + "\n\n" + evidence, fix["acceptance_criteria"]))
+        details = "\n\n".join(f["title"] + "\n" + f["description"] for f in group)
+        criteria = [line for f in group for line in f["acceptance_criteria"]]
+        request = requests[unit] = Children(unit).add(
+            "integration-" + key, "action:correct", "Integrated validation · " + group[0]["title"],
+            dict(initiative=snapshot["initiative"], unit=unit, validation=task,
+                 defects=group, detected_commit=heads[units[unit]["repo"]]), deps,
+            brief=(details + "\n\n" + evidence, criteria))
         current = bd("show", task)[0]
         if not any(d["id"] == request and d["dependency_type"] == "blocks"
                    for d in current.get("dependencies", [])):

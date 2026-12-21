@@ -122,7 +122,8 @@ class Children:
         return child["id"]
 
 
-def create_round(unit, number, blockers, previous=None, *, correction=None, first_round=None):
+def create_round(unit, number, blockers, previous=None, *, correction=None, first_round=None,
+                 batch=(), additional_cases=(), reuse_delivery=None, instructions=""):
     info = unit["metadata"]
     if not info.get("description"):
         # Already planned units may predate native ticket descriptions.
@@ -132,6 +133,10 @@ def create_round(unit, number, blockers, previous=None, *, correction=None, firs
     tickets = Children(unit["id"])
     meta = dict(initiative=info["initiative"], repo=info["repo"], unit=unit["id"],
                 plan=info["plan"], round=number)
+    if batch:
+        meta["batch"] = list(batch)
+    if additional_cases:
+        meta["additional_cases"] = list(additional_cases)
     if info.get("contract_sources"):
         meta["contract_sources"] = info["contract_sources"]
     if info.get("write_paths"):
@@ -146,10 +151,14 @@ def create_round(unit, number, blockers, previous=None, *, correction=None, firs
                     "Preserve the original criteria unless the correction explicitly changes them."]
         info = dict(info, description=scope, acceptance_criteria=criteria)
         title = "Correction · " + title
-    dev = tickets.add(f"develop-{number}", "action:develop", "Development · " + title,
-                      dict(meta, previous_review=previous) if previous else meta, blockers,
-                      brief=briefs.development(info, previous))
+    if instructions or batch:
+        info = dict(info, description=info["description"] + "\n\n" + instructions +
+                    ("\nCorrection batch · " + ", ".join(batch) if batch else ""))
+    dev = reuse_delivery or tickets.add(
+        f"develop-{number}", "action:develop", "Development · " + title,
+        dict(meta, previous_review=previous) if previous else meta, blockers,
+        brief=briefs.development(info, previous))
     review = tickets.add(f"review-{number}", "action:review", "Review · " + title,
-                         dict(meta, development=dev), [dev], brief=briefs.review(info, dev))
+                         dict(meta, development=dev), [dev, *blockers] if reuse_delivery else [dev], brief=briefs.review(info, dev))
     tickets.add(f"verify-{number}", "action:verify", "Verification · " + title,
                 dict(meta, development=dev, review=review), [review], brief=briefs.verification(info, dev, review))

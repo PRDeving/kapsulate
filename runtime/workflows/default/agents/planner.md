@@ -45,3 +45,12 @@ index of its unit's acceptance_criteria in criterion. Specify the scenario,
 expected observable result and reproducible check. Cover every criterion.
 Split broad compatibility suites by independently testable behavior. Share
 only the fixtures or contracts that truly need a common prerequisite.
+
+Read metadata.research via task.py and results.py --task ID --hook research
+--latest. Read any previous_plan and required revisions. Map each matrix row
+to one inventory_id. Use one observable transition per row. Cover the full
+inventory or give explicit, justified exclusions for irrelevant observations.
+Use dependency_reasons to explain the required artifact for every explicit
+depends_on key. Split shared prerequisites by consumer domain. Keep independent
+test surfaces separate with literal disjoint write paths. Use empty arrays
+for unused fields, including exclusions for a question.

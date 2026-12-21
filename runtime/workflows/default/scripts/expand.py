@@ -4,6 +4,7 @@ import sys
 
 import briefs
 from initiative import bd, records
+from planning import select
 from tickets import Children, create_round, fill_root, ordered_units
 
 
@@ -11,13 +12,18 @@ def expand(task):
     meta = bd("show", task)[0]["metadata"]
     root = meta["initiative"]
     initiative = bd("show", root)[0]
-    plan = records(meta["plan"])["plan"]
+    plan_id = meta["plan"]
+    if meta.get("research"):
+        plan_id, pending = select(task, meta, initiative)
+        if pending:
+            return pending
+    plan = records(plan_id)["plan"]
     title = plan["result"].get("title") or initiative["title"]
     order = ordered_units(plan["result"], title)
     fill_root(initiative, plan["result"])
     tickets = Children(root)
     ids, contracts = {}, {}
-    shared = dict(initiative=root, plan=meta["plan"], plan_run=plan["run_id"])
+    shared = dict(initiative=root, plan=plan_id, plan_run=plan["run_id"])
     for item, deps in order:
         key = item["key"]
         data = dict(item, **shared, prerequisites=[ids[dep] for dep in deps])
@@ -41,7 +47,7 @@ def expand(task):
     cleanup = tickets.add("cleanup", "action:cleanup", "Clean up · " + title,
                           dict(shared, publication=publication), [publication], status="deferred",
                           brief=briefs.cleanup(root, publication))
-    return dict(units=units, validation=validation, publication=publication, cleanup=cleanup,
+    return dict(status="expanded", units=units, validation=validation, publication=publication, cleanup=cleanup,
                 summary=f"Scheduled work for {', '.join(units)} followed by validation, publication and cleanup.")
 
 

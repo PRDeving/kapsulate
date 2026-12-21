@@ -36,6 +36,7 @@
         "null"
       ]
     },
+    "evidence": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"id": {"type": "string", "pattern": "\\S"}, "result": {"type": "string", "pattern": "\\S"}}, "required": ["id", "result"]}},
     "tests": {
       "type": "array",
       "items": {
@@ -78,6 +79,7 @@
     "source_branch",
     "target_branch",
     "source_commit",
+    "evidence",
     "tests",
     "question"
   ],

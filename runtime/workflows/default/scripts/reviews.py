@@ -3,6 +3,7 @@
 import json
 import sys
 
+from findings import inventory, reconcile
 from initiative import bd, check, records
 
 
@@ -23,8 +24,8 @@ def context(meta):
     unit = bd("show", meta["unit"])[0]["metadata"]
     matrix = cases(unit)
     history = []
+    children = bd("children", meta["unit"]) or []
     if meta["round"] > 1:
-        children = bd("children", meta["unit"])
         for child in children:
             if "action:review" not in child.get("labels", []):
                 continue
@@ -44,10 +45,12 @@ def context(meta):
         for i, line in enumerate([s for s in lines if s.strip()] or [request["description"]], 1):
             matrix.append(dict(case_id=f"R{meta['first_round']}.{i}", scenario=request["description"],
                                expected=line, check="Reproduce the correction and verify the fix"))
-    return dict(acceptance_matrix=matrix, review_history=history)
+    for i, row in enumerate(meta.get("additional_cases", []), 1):
+        matrix.append(dict(row, case_id=f"A{i}"))
+    return dict(acceptance_matrix=matrix, review_history=history, finding_tickets=inventory(children))
 
 
-def validate(report, acceptance_matrix, review_history):
+def validate(report, acceptance_matrix, review_history, finding_tickets=()):
     expected = {case["case_id"] for case in acceptance_matrix}
     assessed = report["assessments"]
     check(len(assessed) == len(expected) and {a["case_id"] for a in assessed} == expected,
@@ -63,8 +66,7 @@ def validate(report, acceptance_matrix, review_history):
         category = finding["category"]
         check((category == "initial") == (case not in prior),
               f"{case}: use initial only on first assessment")
-        if category == "unresolved":
-            check(prior.get(case) == "failed", f"{case}: no outstanding failure to carry forward")
+    reconcile(report, finding_tickets)
 
 
 def finish(task, report):

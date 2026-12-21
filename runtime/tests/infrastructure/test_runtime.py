@@ -19,7 +19,8 @@ prompt = sys.stdin.read()
 assert "--model" in sys.argv and "kapsulate" in prompt.lower()
 task = os.environ.get("KAPSULATE_TASK_ID")
 agent = os.environ["KAPSULATE_AGENT"]
-skills = {"validator": "kapsulate-context", "investigator": "kapsulate-context", "planner": "task-splitting", "developer": "development", "reviewer": "code-review",
+skills = {"researcher": "kapsulate-context", "plan-reviewer": "kapsulate-context",
+          "arbitrator": "kapsulate-context", "validator": "kapsulate-context", "investigator": "kapsulate-context", "planner": "task-splitting", "developer": "development", "reviewer": "code-review",
           "workflow-specialist": "workflow-management", "operations": "kapsulate-context"}
 if agent not in ("task-classifier", "ticket-assistant"):
     assert "name: kapsulate-context" in prompt and "name: " + skills[agent] in prompt
@@ -95,18 +96,26 @@ elif agent == "investigator":
                               acceptance_criteria=["The blocker is resolved"]),
                          dict(key="cleanup", title="Fix cleanup", description="Fix /data/workflow/scripts/cleanup.py",
                               acceptance_criteria=["Cleanup handles base merges"])])
+elif agent == "arbitrator":
+    result = dict(action="correct", summary="Fix blocker", cases=[],
+                  decisions=[dict(ticket=f, decision="retain", reason="Still missing") for f in row["metadata"]["batch"]])
+elif agent == "researcher":
+    result = dict(risk="low", summary="File", inventory=[
+        dict(id="file", source="request", consumer="test", stimulus="Read", expected="File", check="test -s result")])
+elif agent == "plan-reviewer":
+    result = dict(verdict="approved", summary="Checked")
 elif agent == "planner":
-    matrix = [dict(criterion=1, scenario="Delivery", expected="File exists", check="test -s result")]
+    matrix = [dict(inventory_id="file", criterion=1, scenario="Delivery", expected="File exists", check="test -s result")]
     result = dict(title="Write result", repo=".", summary="Create the result file", action="implement", question=None,
-                  acceptance_criteria=["has file"], acceptance_matrix=matrix, subtasks=[])
+                  exclusions=[], acceptance_criteria=["has file"], acceptance_matrix=matrix, subtasks=[])
     if (Path.home() / "split").exists():
         rows = json.loads(subprocess.check_output(["bd", "comments", task, "--json"]))
         if not any('"action": "needs_input"' in c["text"] for c in rows):
             result.update(action="needs_input", acceptance_matrix=[], question="Which repository?")
         else:
             result.update(action="split", acceptance_matrix=[], subtasks=[
-                dict(key="a", repo=".", title="First", description="Scope A", acceptance_criteria=["Check A"], acceptance_matrix=matrix, write_paths=[], provides_contracts=[], requires_contracts=[], depends_on=[]),
-                dict(key="b", repo=".", title="Second", description="Scope B", acceptance_criteria=["Check B"], acceptance_matrix=matrix, write_paths=[], provides_contracts=[], requires_contracts=[], depends_on=[])])
+                dict(key="a", repo=".", title="First", description="Scope A", acceptance_criteria=["Check A"], dependency_reasons=[], acceptance_matrix=matrix, write_paths=[], provides_contracts=[], requires_contracts=[], depends_on=[]),
+                dict(key="b", repo=".", title="Second", description="Scope B", acceptance_criteria=["Check B"], dependency_reasons=[], acceptance_matrix=matrix, write_paths=[], provides_contracts=[], requires_contracts=[], depends_on=[])])
 elif agent == "validator":
     prepared = json.JSONDecoder().raw_decode(prompt.split("Prepared workspace: ")[-1])[0]
     tree, = prepared["repositories"]
@@ -125,11 +134,14 @@ elif agent == "validator":
                       fixes=[dict(unit=prepared["units"][0]["id"], title="Fix contents",
                                   description="Write fixed", acceptance_criteria=["result contains fixed"])])
 elif agent == "developer":
+    prepared = json.JSONDecoder().raw_decode(prompt.split("Prepared workspace: ")[-1])[0]
+    ids = [c["case_id"] for c in prepared["acceptance_matrix"]]
+    ids.extend(f["id"] for f in prepared["finding_tickets"] if f["status"] != "closed")
     branch = git("branch", "--show-current")
     tree = Path.cwd()
     assert tree.parent == Path.home() / "worktrees" / branch.split("/")[1]
     assert branch.startswith("initiative/")
-    (tree/"result").write_text(task if (Path.home() / "split").exists() else "ok")
+    (tree/"result").write_text(task if any((Path.home() / m).exists() for m in ("split", "arbitrate")) else "ok")
     if "Write fixed" in prompt:
         assert not (Path.home() / "pr.json").exists()
         assert not git("ls-remote", "origin", "refs/heads/" + branch)
@@ -137,7 +149,7 @@ elif agent == "developer":
     git("-C", str(tree), "add", "result")
     git("-C", str(tree), "commit", "-m", "Development")
     result = dict(repo=".", summary="Development", status="implemented", question=None,
-                  source_branch=branch, target_branch="main", source_commit=git("rev-parse",branch),tests=["ok"])
+                  evidence=[dict(id=i, result="OK") for i in ids], source_branch=branch, target_branch="main", source_commit=git("rev-parse",branch),tests=["ok"])
 else:
     prepared = json.JSONDecoder().raw_decode(prompt.split("Prepared workspace: ")[-1])[0]
     scripts = Path(next(line.removeprefix("Context scripts: ") for line in prompt.splitlines()
@@ -152,13 +164,22 @@ else:
                   reviewed_run=prepared["delivery_run"],
                   assessments=[dict(case_id=c["case_id"], outcome="passed", evidence="test -s result")
                                for c in prepared["acceptance_matrix"]],
+                  resolved=[dict(ticket=f["id"], evidence="Checked") for f in prepared["finding_tickets"]
+                            if f["status"] != "closed"],
                   verdict="approved", findings=[], question=None)
     assert len(prepared["review_history"]) == row["metadata"]["round"] - 1
+    if (Path.home() / "arbitrate").exists() and row["metadata"]["round"] == 2:
+        ref = result.pop("resolved")[0]["ticket"]
+        result["assessments"][0]["outcome"] = "failed"
+        result.update(verdict="changes_requested", resolved=[],
+                      findings=[dict(case_id="C1", category="unresolved", detail="Missing validation", ticket=ref,
+                                     severity="major", resolution="Validate", justification="Still invalid")])
     if (Path.home() / "correction").exists():
         (Path.home() / "correction").unlink()
         result["assessments"][0]["outcome"] = "failed"
         result.update(verdict="changes_requested",
-                      findings=[dict(case_id="C1", category="initial", detail="Missing validation")])
+                      findings=[dict(case_id="C1", category="initial", detail="Missing validation", ticket=None,
+                                     severity="major", resolution="Validate", justification="Invalid output")])
 assert Path(sys.argv[0]).name == "codex"
 assert sys.argv[sys.argv.index("--model")+1] == ("gpt-6-luna" if agent == "task-classifier" else "gpt-6.2-sol")
 Path(sys.argv[sys.argv.index("--output-last-message")+1]).write_text(json.dumps(result))
@@ -532,6 +553,10 @@ exit 1
         phases = []
         for name, rounds in [("First", 2), ("Second", 1)]:
             tickets = json.loads(self.call("bd", "children", by_title[name], "--json"))
+            findings = [t for t in tickets if "role:finding" in t["labels"]]
+            self.assertEqual(len(findings), rounds - 1)
+            self.assertTrue(all(f["status"] == "closed" for f in findings))
+            tickets = [t for t in tickets if t not in findings]
             self.assertEqual(len(tickets), 3 * rounds)
             for number in range(1, rounds + 1):
                 group = {c["labels"][0]: c for c in tickets if c["metadata"]["round"] == number}
@@ -665,6 +690,21 @@ hooks:
         self.assertEqual(1, sum(r["hook"] == "publish" for r in runs))
         self.assertEqual("fixed", self.call("git", "show", "initiative/" + task + ":result"))
 
+    def test_arbitration_retains_one_finding_across_three_rounds(self):
+        for name in ("arbitrate", "correction"):
+            (self.root / "home" / name).touch()
+        task = self.call("bd", "create", "--type", "task", "--title", "Add file", "--silent")
+        self.check_pulls()
+        self.wait_for(lambda: self.cli("explain", task)["task"]["status"] == "closed")
+        runs = list(reversed(self.cli("runs")))
+        gates = [r["result"] for r in runs if r["hook"] == "verify"]
+        self.assertEqual(["corrections", "corrections", "approved"], [g["status"] for g in gates])
+        self.assertEqual(gates[0]["batch"], gates[1]["batch"])
+        finding, = gates[0]["batch"]
+        self.assertEqual("closed", self.cli("explain", finding)["task"]["status"])
+        self.assertEqual([gates[1]["arbitration"]], [r["task"] for r in runs if r["hook"] == "arbitrate"])
+        self.assertEqual(1, sum(r["hook"] == "publish" for r in runs))
+
     def test_delivery(self):
         self.assertTrue(self.cli("status")["loaded"])
         hold = self.root / "home/hold"
@@ -710,7 +750,7 @@ hooks:
         self.wait_for(lambda: self.cli("explain", task)["task"]["status"] == "closed")
         runs = self.cli("runs")
         self.assertEqual([(r["hook"], r["status"]) for r in reversed(runs) if not r.get("monitor")],
-                         [(h, "completed") for h in ("intake", "classify", "initialize-task", "plan", "expand", "develop", "review",
+                         [(h, "completed") for h in ("intake", "classify", "initialize-task", "research", "plan", "expand", "develop", "review",
                                                       "verify", "complete-unit", "validate-integration", "publish", "confirm-merge",
                                                       "cleanup", "complete-initiative")])
         self.assertFalse(tree.exists())

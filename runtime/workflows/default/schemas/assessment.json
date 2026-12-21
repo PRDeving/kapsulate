@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "approved",
+        "revise"
+      ]
+    },
+    "summary": {
+      "type": "string",
+      "pattern": "\\S"
+    }
+  },
+  "required": [
+    "verdict",
+    "summary"
+  ]
+}

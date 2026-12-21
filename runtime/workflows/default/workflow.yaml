@@ -12,6 +12,27 @@ agents:
     skills: []
     limits: {concurrency: 1, timeout: 30m}
 
+  researcher:
+    runner: codex
+    model: gpt-6.2-sol
+    prompt: agents/researcher.md
+    skills: []
+    limits: {concurrency: 1, timeout: 30m}
+
+  plan-reviewer:
+    runner: codex
+    model: gpt-6.2-sol
+    prompt: agents/plan-reviewer.md
+    skills: []
+    limits: {concurrency: 1, timeout: 30m}
+
+  arbitrator:
+    runner: codex
+    model: gpt-6.2-sol
+    prompt: agents/arbitrator.md
+    skills: []
+    limits: {concurrency: 1, timeout: 30m}
+
   planner:
     runner: codex
     model: gpt-6.2-sol
@@ -88,6 +109,40 @@ hooks:
       - when: {action: blocked}
         transition: {status: blocked, unassign: true}
 
+  - name: research
+    on: task.available
+    claim: {type: task, labels: {every: [action:research]}}
+    run:
+      - agent: researcher
+        output: schemas/research.json
+    outcomes:
+      - when: {}
+        transition: {status: closed, unassign: true}
+
+  - name: assess
+    on: task.available
+    claim: {type: task, labels: {every: [action:assess]}}
+    run:
+      - agent: plan-reviewer
+        output: schemas/assessment.json
+    outcomes:
+      - when: {}
+        transition: {status: closed, unassign: true}
+
+  - name: arbitrate
+    on: task.available
+    claim: {type: task, labels: {every: [action:arbitrate]}}
+    run:
+      - agent: arbitrator
+        output: schemas/arbitration.json
+      - script: scripts/arbitrate.py
+        output: schemas/arbitration-result.json
+    outcomes:
+      - when: {status: scheduled}
+        transition: {status: closed, unassign: true}
+      - when: {status: blocked}
+        transition: {status: blocked, unassign: true}
+
   - name: plan
     on: task.available
     claim:
@@ -113,7 +168,11 @@ hooks:
       - script: scripts/expand.py
         output: schemas/expand.json
     outcomes:
-      - when: {}
+      - when: {status: waiting}
+        transition: {status: open, unassign: true}
+      - when: {status: blocked}
+        transition: {status: blocked, unassign: true}
+      - when: {status: expanded}
         transition: {status: closed, unassign: true}
 
   - name: develop
@@ -126,6 +185,8 @@ hooks:
         output: schemas/worktree.json
       - agent: developer
         workspace: input
+        output: schemas/implementation.json
+      - script: scripts/delivery.py
         output: schemas/implementation.json
     outcomes:
       - when: {status: implemented}

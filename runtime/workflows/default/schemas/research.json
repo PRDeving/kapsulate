@@ -1,0 +1,64 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "risk": {
+      "type": "string",
+      "enum": [
+        "low",
+        "elevated"
+      ]
+    },
+    "summary": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "inventory": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "source": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "consumer": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "stimulus": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "expected": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "check": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "consumer",
+          "stimulus",
+          "expected",
+          "check"
+        ]
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "risk",
+    "summary",
+    "inventory"
+  ]
+}

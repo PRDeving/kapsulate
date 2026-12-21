@@ -6,10 +6,10 @@ New nodes copy the `simple` workflow from the image. Start with an unlabeled
 task such as `bd create --type task --title "Add search"`. System agents can
 also run on nodes without repositories.
 
-## The 20 hooks
+## The 23 hooks
 
 The first six [engine hooks](../app/runtime/engine.yaml) run independently
-of the fourteen hooks in the [editable template](#template-configuration).
+of the seventeen hooks in the [editable template](#template-configuration).
 Action selectors use `task.available` and `claim`. The four parent completion
 hooks use `task.children_completed` on an open parent.
 
@@ -21,9 +21,12 @@ hooks use `task.children_completed` on an open parent.
 | `complete-operation-request` | All children of `role:operation-request` closed | Close request |
 | `complete-split-request` | All children of `role:split-request` closed | Close request |
 | `workflow-specialist` | `action:configure` without `manual` or `execution-failed` | Apply and validate automation changes |
-| `initialize-task` | Only `action:initialize` | [Create planning and expansion tasks](../workflows/default/scripts/initialize.py) |
+| `initialize-task` | Only `action:initialize` | [Create research, planning and expansion tasks](../workflows/default/scripts/initialize.py) |
 | `correct-unit` | `action:correct` | [Schedule a new round](../workflows/default/scripts/correct.py) and reuse the publication |
 | `investigate` | `action:investigate` | Investigate, propose fixes, dismiss or ask for help |
+| `research` | `action:research` | Inventory observable behavior, consumers, tests and risks |
+| `assess` | `action:assess` | Audit a specific plan revision |
+| `arbitrate` | `action:arbitrate` | Decide recurring findings before further development |
 | `plan` | `action:plan` | Define units, dependencies and criteria |
 | `expand` | `action:expand` | [Create the Beads tree](../workflows/default/scripts/expand.py) |
 | `develop` | `action:develop` | Prepare a worktree and run the developer |
@@ -141,11 +144,16 @@ creating tasks.
 flowchart TD
     accTitle: Initiative dependencies
     accDescr: Planning and expansion create units. Each unit cycles through development and review until verified. Publication and cleanup precede closure.
-    A[Initiative] --> B[Plan] --> C[Expand]
+    A[Initiative] --> R[Research] --> B[Plan] --> P{Check plan}
+    P -->|Revise| B
+    P -->|Accepted| C[Expand]
     C --> D[Develop each unit] --> E[Review] --> F{Verify}
-    F -->|Corrections| D
+    F -->|First rejection| T[Finding tickets] --> D
+    F -->|Repeated rejection| X[Arbitrate findings] --> D
     F -->|Approved| G[Close unit]
-    G -->|All units closed| H[Publish draft PRs]
+    G -->|All units closed| V[Integrated validation]
+    V -->|Defects| T
+    V -->|Passed| H[Publish draft PRs]
     H --> I[Confirm merges] --> J[Clean worktrees] --> K[Close initiative]
 ```
 
@@ -166,6 +174,8 @@ could produce the following tree. IDs are illustrative.
 
 ```text
 kapsulate-100  Export orders as CSV             role:initiative
+├── kapsulate-099  Research                    closed
+├── kapsulate-098  Review plan                 closed
 ├── kapsulate-101  Plan                        closed
 ├── kapsulate-102  Expand                      closed
 ├── kapsulate-103  Backend CSV endpoint        role:unit
@@ -208,7 +218,7 @@ concurrent slots, two hours per attempt and 30 attempts per task. The developer
 gets three slots and ten attempts per ticket. The reviewer gets two slots
 and 30 minutes. The planner and investigator each get one slot and 30 minutes.
 The validator gets one slot and the workflow timeout. The review hook allows
-five attempts per ticket. These five agents use Codex
+five attempts per ticket. The researcher, plan reviewer and arbitrator each get one slot and 30 minutes. These eight agents use Codex
 with `gpt-6.2-sol` by default. See also [system agent limits](runtime.md#system-agents).
 
 ```yaml
@@ -223,6 +233,27 @@ agents:
     runner: codex
     model: gpt-6.2-sol
     prompt: agents/investigator.md
+    skills: []
+    limits: {concurrency: 1, timeout: 30m}
+
+  researcher:
+    runner: codex
+    model: gpt-6.2-sol
+    prompt: agents/researcher.md
+    skills: []
+    limits: {concurrency: 1, timeout: 30m}
+
+  plan-reviewer:
+    runner: codex
+    model: gpt-6.2-sol
+    prompt: agents/plan-reviewer.md
+    skills: []
+    limits: {concurrency: 1, timeout: 30m}
+
+  arbitrator:
+    runner: codex
+    model: gpt-6.2-sol
+    prompt: agents/arbitrator.md
     skills: []
     limits: {concurrency: 1, timeout: 30m}
 
@@ -302,6 +333,40 @@ hooks:
       - when: {action: blocked}
         transition: {status: blocked, unassign: true}
 
+  - name: research
+    on: task.available
+    claim: {type: task, labels: {every: [action:research]}}
+    run:
+      - agent: researcher
+        output: schemas/research.json
+    outcomes:
+      - when: {}
+        transition: {status: closed, unassign: true}
+
+  - name: assess
+    on: task.available
+    claim: {type: task, labels: {every: [action:assess]}}
+    run:
+      - agent: plan-reviewer
+        output: schemas/assessment.json
+    outcomes:
+      - when: {}
+        transition: {status: closed, unassign: true}
+
+  - name: arbitrate
+    on: task.available
+    claim: {type: task, labels: {every: [action:arbitrate]}}
+    run:
+      - agent: arbitrator
+        output: schemas/arbitration.json
+      - script: scripts/arbitrate.py
+        output: schemas/arbitration-result.json
+    outcomes:
+      - when: {status: scheduled}
+        transition: {status: closed, unassign: true}
+      - when: {status: blocked}
+        transition: {status: blocked, unassign: true}
+
   - name: plan
     on: task.available
     claim:
@@ -327,7 +392,11 @@ hooks:
       - script: scripts/expand.py
         output: schemas/expand.json
     outcomes:
-      - when: {}
+      - when: {status: waiting}
+        transition: {status: open, unassign: true}
+      - when: {status: blocked}
+        transition: {status: blocked, unassign: true}
+      - when: {status: expanded}
         transition: {status: closed, unassign: true}
 
   - name: develop
@@ -340,6 +409,8 @@ hooks:
         output: schemas/worktree.json
       - agent: developer
         workspace: input
+        output: schemas/implementation.json
+      - script: scripts/delivery.py
         output: schemas/implementation.json
     outcomes:
       - when: {status: implemented}
@@ -472,6 +543,22 @@ hooks:
         transition: {status: blocked}
 ```
 
+## Inventory and plan review
+
+The researcher records one observable transition per inventory ID, with its
+source, consumer, stimulus, expectation and a check. Planning associates each
+case with an inventory ID. Expansion checks coverage, justified exclusions,
+explicit dependency reasons and the contract graph before creating any unit.
+Low-risk single deliveries with at most three cases and no exclusions can
+proceed directly. Other plans require independent assessment. The reviewer
+sees prerequisites with four or more direct consumers for closer inspection.
+These thresholds guide review and never remove necessary dependencies.
+
+Expansion waits for each assessment or revised plan via a Beads dependency.
+A rejected or malformed plan can be revised twice. Exhaustion blocks expansion.
+Each revision has its own ID and uses the same research. Already expanded
+initiatives retain their units and history.
+
 ## Development and review
 
 The planner maps each unit criterion to one or more observable scenarios,
@@ -547,11 +634,24 @@ reviewed run and at least one finding for `changes_requested`.
 
 Verification checks delivery, review, repository, branches, SHA, HEAD and
 working tree cleanliness. Project tests run through agents and repository CI.
-Requested changes or a mismatched approval trigger three new
-tickets before verification closes. The new development ticket references
-`metadata.previous_review`. Five rounds without approval block verification
-for intervention, independently of technical retries. Only the latest
-approved verification releases dependents. Publication waits for every unit.
+A stale review blocks verification. Each actionable defect gets a passive
+`role:finding` child of the owning unit, keyed by its source ticket and
+ordinal. It records the case, original evidence, commit, severity, round
+and resolution criteria. Optional suggestions stay in the report. Finding
+tickets have no dispatch hook and stay open through development. Their
+state and the current batch identify work awaiting review. Developers
+report one piece of evidence per case and open ticket. Reviewers explicitly
+resolve each ticket with evidence or carry forward its ID. A recurrence
+can reopen the same closed ticket. The verification script applies the
+reviewer's decisions and checks the remaining set before integration.
+
+One correction batch per unit shares its worktree and commit. Independent
+units can run in parallel. From the second rejection an independent arbitrator
+can retain defects, dismiss unsupported requirements with reasons, add
+scenarios within the same unit or escalate a blocker. If every issue is
+dismissed a fresh review checks the same delivery. Arbitration cannot
+authorize integration. Five rounds without approval block verification
+independently of technical retries. Publication waits for every unit.
 
 ## Integrated validation
 
@@ -563,7 +663,7 @@ least one integration check and a passing verdict. Incomplete evidence or a
 technical obstacle blocks validation. The validator runs the commands. The
 workflow checks its report and the live Git state.
 
-Reproducible defects become correction requests on the original units. The
+Each reproducible defect gets a finding ticket. One correction request groups the defects for each owning unit. The
 same validation waits for their review and verification, then runs again on
 the entire delivery. Three unsuccessful correction cycles require intervention.
 A later correction reopens a completed validation. Publication and recovery

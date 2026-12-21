@@ -1,12 +1,62 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["units", "validation", "publication", "cleanup"],
+  "required": [
+    "status",
+    "summary"
+  ],
   "properties": {
-    "summary": {"type": "string", "minLength": 1},
-    "units": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
-    "validation": {"type": "string", "minLength": 1},
-    "publication": {"type": "string", "minLength": 1},
-    "cleanup": {"type": "string", "minLength": 1}
-  }
+    "summary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "units": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "validation": {
+      "type": "string",
+      "minLength": 1
+    },
+    "publication": {
+      "type": "string",
+      "minLength": 1
+    },
+    "cleanup": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "waiting",
+        "blocked",
+        "expanded"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "expanded"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "units",
+          "validation",
+          "publication",
+          "cleanup"
+        ]
+      }
+    }
+  ]
 }

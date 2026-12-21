@@ -5,7 +5,8 @@ import sys
 
 from initiative import Project, bd, check, command, records
 from pulls import api, identity
-from tickets import create_round
+from findings import inventory, record
+from tickets import Children, create_round
 
 
 def reopen(ticket):
@@ -88,7 +89,19 @@ def schedule(task):
     reopen(delivery)
     # Create all replacement stages first. A crash must never leave the unit
     # looking complete, and the old rejection must remain in the history.
-    create_round(unit, last + 1, [task], correction=request)
+    batch = [t["id"] for t in inventory(children) if t["status"] != "closed"]
+    if meta.get("defects"):
+        tickets = Children(unit["id"])
+        offset = 1
+        for index, defect in enumerate(meta["defects"], 1):
+            item = dict(case_id=f"R{last + 1}.{offset}", detail=defect["description"], severity="major",
+                        resolution="\n".join(defect["acceptance_criteria"]), category="integration",
+                        justification="Integrated checks in " + task)
+            ref = record(tickets, task, meta["detected_commit"], last + 1, index, item)
+            if ref not in batch:
+                batch.append(ref)
+            offset += sum(len(line.splitlines()) for line in defect["acceptance_criteria"])
+    create_round(unit, last + 1, [task], correction=request, batch=sorted(batch))
     if superseded:
         command("bd", "update", superseded["id"], "--if-status", "blocked", "--if-assignee", "",
                 "--if-revision", str(superseded["revision"]), "--status", "closed")
