@@ -6,16 +6,196 @@
       "type": "string",
       "enum": [
         "approved",
-        "revise"
+        "approved_with_findings",
+        "revise",
+        "needs_input"
       ]
     },
     "summary": {
       "type": "string",
       "pattern": "\\S"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "unit": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "structural",
+              "functional",
+              "implementation",
+              "optimization",
+              "optional"
+            ]
+          },
+          "inventory_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "expected": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "check": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "justification": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "id",
+          "unit",
+          "severity",
+          "inventory_id",
+          "detail",
+          "expected",
+          "check",
+          "justification"
+        ]
+      }
+    },
+    "resolved": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "evidence": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "id",
+          "evidence"
+        ]
+      }
+    },
+    "question": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "text",
+            "options"
+          ],
+          "properties": {
+            "text": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "options": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^\\S(?:[^\\r\\n]*\\S)?$",
+                "maxLength": 80
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "text",
+            "options",
+            "decision_key"
+          ],
+          "properties": {
+            "decision_key": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{1,199}$"
+            },
+            "text": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "options": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^\\S(?:[^\\r\\n]*\\S)?$",
+                "maxLength": 80
+              }
+            }
+          }
+        },
+        {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
     "verdict",
-    "summary"
+    "summary",
+    "findings",
+    "resolved",
+    "question"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "verdict": {
+            "const": "needs_input"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "question": {
+            "type": [
+              "object",
+              "string"
+            ]
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "question": {
+            "type": "null"
+          }
+        }
+      }
+    }
   ]
 }

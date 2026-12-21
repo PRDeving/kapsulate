@@ -54,3 +54,12 @@ Use dependency_reasons to explain the required artifact for every explicit
 depends_on key. Split shared prerequisites by consumer domain. Keep independent
 test surfaces separate with literal disjoint write paths. Use empty arrays
 for unused fields, including exclusions for a question.
+
+For a revision with nonempty metadata.targets, read the previous plan and
+return action amend. Include only the complete replacement for each listed
+unit key and any necessary new units in subtasks. Preserve existing keys and
+contracts used elsewhere. Do not repeat unaffected units. Leave top-level
+criteria, matrix and exclusions empty for amendments. The workflow merges
+these changes into the original plan. Without targets, return a complete
+plan as usual. Preserve compatible existing behavior unless a user decision
+is required. Prefer evidence in source and tests over speculative questions.

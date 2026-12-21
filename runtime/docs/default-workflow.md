@@ -6,10 +6,10 @@ New nodes copy the `simple` workflow from the image. Start with an unlabeled
 task such as `bd create --type task --title "Add search"`. System agents can
 also run on nodes without repositories.
 
-## The 23 hooks
+## The 24 hooks
 
 The first six [engine hooks](../app/runtime/engine.yaml) run independently
-of the seventeen hooks in the [editable template](#template-configuration).
+of the eighteen hooks in the [editable template](#template-configuration).
 Action selectors use `task.available` and `claim`. The four parent completion
 hooks use `task.children_completed` on an open parent.
 
@@ -26,6 +26,7 @@ hooks use `task.children_completed` on an open parent.
 | `investigate` | `action:investigate` | Investigate, propose fixes, dismiss or ask for help |
 | `research` | `action:research` | Inventory observable behavior, consumers, tests and risks |
 | `assess` | `action:assess` | Audit a specific plan revision |
+| `judge-plan` | `action:judge-plan` | Arbitrate repeated structural or critical plan objections |
 | `arbitrate` | `action:arbitrate` | Decide recurring findings before further development |
 | `plan` | `action:plan` | Define units, dependencies and criteria |
 | `expand` | `action:expand` | [Create the Beads tree](../workflows/default/scripts/expand.py) |
@@ -218,7 +219,7 @@ concurrent slots, two hours per attempt and 30 attempts per task. The developer
 gets three slots and ten attempts per ticket. The reviewer gets two slots
 and 30 minutes. The planner and investigator each get one slot and 30 minutes.
 The validator gets one slot and the workflow timeout. The review hook allows
-five attempts per ticket. The researcher, plan reviewer and arbitrator each get one slot and 30 minutes. These eight agents use Codex
+five attempts per ticket. The researcher, plan reviewer and both arbitrators each get one slot and 30 minutes. These nine agents use Codex
 with `gpt-6.2-sol` by default. See also [system agent limits](runtime.md#system-agents).
 
 ```yaml
@@ -240,6 +241,13 @@ agents:
     runner: codex
     model: gpt-6.2-sol
     prompt: agents/researcher.md
+    skills: []
+    limits: {concurrency: 1, timeout: 30m}
+
+  plan-arbitrator:
+    runner: codex
+    model: gpt-6.2-sol
+    prompt: agents/plan-arbitrator.md
     skills: []
     limits: {concurrency: 1, timeout: 30m}
 
@@ -347,10 +355,40 @@ hooks:
     on: task.available
     claim: {type: task, labels: {every: [action:assess]}}
     run:
+      - script: scripts/plan-context.py
+        output: schemas/plan-context.json
       - agent: plan-reviewer
         output: schemas/assessment.json
+      - script: scripts/plan-decision.py
+        output: schemas/assessment.json
     outcomes:
-      - when: {}
+      - when: {verdict: needs_input}
+        ask: {from: question}
+      - when: {verdict: approved}
+        transition: {status: closed, unassign: true}
+      - when: {verdict: approved_with_findings}
+        transition: {status: closed, unassign: true}
+      - when: {verdict: revise}
+        transition: {status: closed, unassign: true}
+
+  - name: judge-plan
+    on: task.available
+    claim: {type: task, labels: {every: [action:judge-plan]}}
+    run:
+      - script: scripts/plan-context.py
+        output: schemas/plan-context.json
+      - agent: plan-arbitrator
+        output: schemas/assessment.json
+      - script: scripts/plan-decision.py
+        output: schemas/assessment.json
+    outcomes:
+      - when: {verdict: needs_input}
+        ask: {from: question}
+      - when: {verdict: approved}
+        transition: {status: closed, unassign: true}
+      - when: {verdict: approved_with_findings}
+        transition: {status: closed, unassign: true}
+      - when: {verdict: revise}
         transition: {status: closed, unassign: true}
 
   - name: arbitrate
@@ -374,6 +412,8 @@ hooks:
       labels: {every: [action:plan]}
     run:
       - agent: planner
+        output: schemas/planning.json
+      - script: scripts/plan-result.py
         output: schemas/planning.json
     outcomes:
       - when: {action: implement}
@@ -554,10 +594,29 @@ proceed directly. Other plans require independent assessment. The reviewer
 sees prerequisites with four or more direct consumers for closer inspection.
 These thresholds guide review and never remove necessary dependencies.
 
-Expansion waits for each assessment or revised plan via a Beads dependency.
-A rejected or malformed plan can be revised twice. Exhaustion blocks expansion.
-Each revision has its own ID and uses the same research. Already expanded
-initiatives retain their units and history.
+Expansion waits on Beads dependencies for each review and amendment.
+Reviewers receive the actual plan, research, reduced graph, prior findings
+and recorded answers. Each finding has a stable ID, destination unit, severity,
+justification and proposed check. The workflow retains unresolved findings by
+ID. A resolution requires evidence. The effective verdict follows severity.
+
+| Outcome | Next step |
+| --- | --- |
+| `approved` | Expand the validated graph. |
+| `approved_with_findings` | Add functional checks and implementation instructions to their units. Keep optional and optimization notes in the review. |
+| `revise` | Correct critical omissions or structural conflicts. For split plans merge only the named units and new prerequisites, then validate the whole graph. |
+| `needs_input` | Ask one outstanding human decision and resume the same assessment after the answer. |
+
+A second rejection goes to an independent plan arbitrator before another
+amendment. An arbitrator can resolve or reclassify objections with evidence,
+retain blockers or request input. Two revisions are allowed. A still-invalid
+graph or unresolved blocker at exhaustion cannot start development. Already
+expanded initiatives retain their units and history.
+
+The scheduler removes redundant edges after adding contract and write
+dependencies. It preserves declared contract sources for the developer.
+Integrated corrections follow the remaining paths even if an intermediate
+unit needs no correction.
 
 ## Development and review
 

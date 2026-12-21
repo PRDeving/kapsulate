@@ -9,6 +9,7 @@
     "action": {
       "type": "string",
       "enum": [
+        "amend",
         "implement",
         "split",
         "needs_input",

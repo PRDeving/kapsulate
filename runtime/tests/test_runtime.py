@@ -548,7 +548,7 @@ agents:
                     text.replace("runner: codex", "runner: other")]:
             yaml.write_text(bad)
             self.assertTrue(self.engine.reload())
-            self.assertEqual(len(self.engine.config["hooks"]), 23)
+            self.assertEqual(len(self.engine.config["hooks"]), 24)
         yaml.write_text(text)
         self.assertFalse(self.engine.reload())
 
@@ -668,7 +668,7 @@ agents:
 
     def test_impossible_parallel_rejected(self):
         path = self.template / "workflow.yaml"
-        text = path.read_text().replace("run:\n      - agent: planner\n        output: schemas/planning.json", """run:
+        text = path.read_text().replace("run:\n      - agent: planner\n        output: schemas/planning.json\n      - script: scripts/plan-result.py\n        output: schemas/planning.json", """run:
       parallel:
         - {name: one, agent: planner, output: schemas/planning.json}
         - {name: two, agent: planner, output: schemas/planning.json}

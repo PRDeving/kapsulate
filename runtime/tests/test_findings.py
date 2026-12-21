@@ -11,6 +11,7 @@ with patch.object(sys, "path", [str(FLOW / "scripts"), *sys.path]):
     import findings
     import planning
     import reviews
+    import tickets
     import verify
 
 
@@ -46,7 +47,6 @@ class FindingTests(unittest.TestCase):
 
     def test_replay_creates_one_passive_ticket_per_defect_and_records_verified_commit(self):
         import json
-        import tickets
         children = {}
         def bd(op, *args):
             if op == "children":
@@ -122,7 +122,7 @@ class PlanningTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             planning.inspect_plan(self.plan, self.research)
 
-    def test_repeated_rejections_stop_after_two_revisions(self):
+    def test_repeated_rejections_require_independent_review(self):
         records = {"r": {"research": dict(result=self.research)}}
         existing = {}
         for i in range(3):
@@ -133,8 +133,66 @@ class PlanningTests(unittest.TestCase):
         meta = dict(research="r", initiative="root", plan="0")
         with patch.object(planning, "records", side_effect=records.get), patch.object(planning, "Children") as children:
             children.return_value.existing = existing
-            self.assertEqual(("0", None), planning.select("expand", meta, {}))
+            self.assertEqual("0", planning.select("expand", meta, {})[0]["ticket"])
             self.research["risk"] = "elevated"
+            for i in ("1", "2"):
+                existing["judge-plan-" + i] = dict(status="closed", id="j"+i)
+                records["j"+i] = {"judge-plan": dict(result=dict(verdict="revise", summary="Invalid"))}
             self.assertEqual("blocked", planning.select("expand", meta, {})[1]["status"])
-            records["a2"]["assess"]["result"]["verdict"] = "approved"
-            self.assertEqual(("2", None), planning.select("expand", meta, {}))
+            records["j1"]["judge-plan"]["result"] = dict(verdict="approved", summary="Reviewed")
+            self.assertEqual("1", planning.select("expand", meta, {})[0]["ticket"])
+
+    def test_functional_findings_survive_revisions_without_blocking(self):
+        item = dict(id="P1", unit="main", inventory_id="deny", severity="functional",
+                    detail="Expired credential", expected="Denied", check="Send GET", justification="Missing")
+        report = dict(verdict="revise", findings=[item], summary="Review", question=None, resolved=[])
+        self.assertEqual("approved_with_findings", planning.classify([], report)["verdict"])
+        active = planning.reconcile({}, report)
+        unchanged = dict(report, findings=[], verdict="approved")
+        self.assertEqual(active, planning.reconcile(active, unchanged))
+        self.assertEqual("approved_with_findings", planning.classify([report], unchanged)["verdict"])
+        updated = planning.enrich(self.plan, active.values())
+        self.assertEqual(2, len(updated["acceptance_matrix"]))
+        self.assertEqual(1, len(self.plan["acceptance_matrix"]))
+        planning.inspect_plan(updated, self.research)
+        resolved = dict(unchanged, resolved=[dict(id="P1", evidence="Existing test")])
+        self.assertEqual("approved", planning.classify([report], resolved)["verdict"])
+        with self.assertRaises(ValueError):
+            planning.classify([], resolved)
+        with self.assertRaises(ValueError):
+            planning.enrich(self.plan, [dict(item, unit="absent")])
+
+    def test_critical_findings_cannot_be_approved_by_omission(self):
+        issue = dict(id="P1", unit="main", severity="critical")
+        report = dict(verdict="approved", findings=[issue], resolved=[])
+        self.assertEqual("revise", planning.classify([], report)["verdict"])
+        self.assertEqual("revise", planning.classify([report], dict(report, findings=[]))["verdict"])
+        with self.assertRaises(ValueError):
+            planning.enrich(self.plan, [issue])
+        with self.assertRaises(ValueError):
+            planning.reconcile({}, dict(report, findings=[issue, issue]))
+        question = dict(verdict="needs_input", question="Choose a version")
+        self.assertEqual(question, planning.classify([report], question))
+
+    def test_amendment_preserves_independent_units_and_rechecks_scope(self):
+        a, b = dict(key="a"), dict(key="b")
+        base = dict(action="split", subtasks=[a, b])
+        changed = dict(a, description="Amended")
+        patch = dict(action="amend", subtasks=[changed])
+        self.assertEqual([changed, b], planning.amend(base, patch, ["a"])["subtasks"])
+        for bad in ([changed, b], [], [changed, changed]):
+            with self.assertRaises(ValueError):
+                planning.amend(base, dict(patch, subtasks=bad), ["a"])
+        with self.assertRaises(ValueError):
+            planning.amend(base, base, ["a"])
+
+    def test_transitive_reduction_preserves_contract_and_collision_order(self):
+        def unit(key, path, deps=(), provides=(), requires=()):
+            return dict(key=key, repo=".", write_paths=[path], depends_on=list(deps),
+                        provides_contracts=list(provides), requires_contracts=list(requires))
+        items = [unit("api", "a", provides=["api"]), unit("adapter", "b", requires=["api"]),
+                 unit("client", "b", requires=["api"]), unit("other", "c")]
+        order = tickets.ordered_units(dict(action="split", subtasks=items), "Example")
+        graph = {u["key"]: d for u, d in order}
+        self.assertEqual({"api": [], "adapter": ["api"], "client": ["adapter"], "other": []}, graph)
+        self.assertEqual(["api"], items[2]["requires_contracts"])

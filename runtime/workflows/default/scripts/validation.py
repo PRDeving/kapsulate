@@ -82,17 +82,20 @@ def finish(task, report):
     evidence = "\n".join(f"{c['repo']} @ {c['commit']} · {c['command']} ({c['exit_code']})\n{c['evidence']}"
                          for c in report["checks"])
     # Follow the plan order. On retry, existing tickets and blocker edges survive.
-    requests = {}
+    requests, barriers = {}, {}
     for unit in units:
+        # Project the graph onto just the units being corrected. A skipped
+        # intermediate unit must not release a downstream correction early.
+        barriers[unit] = set()
+        for parent in units[unit].get("prerequisites", []):
+            barriers[unit].update({parent} if parent in fixes else barriers[parent])
         if unit not in fixes:
             continue
         group = fixes[unit]
         deps = []
-        for parent in units[unit].get("prerequisites", []):
-            if parent in fixes:
-                # The request first reopens its unit. Both must finish before
-                # correcting a dependent consumer, including across repositories.
-                deps.extend([requests[parent], parent])
+        for parent in sorted(barriers[unit]):
+            # Wait for both the reopening request and the corrected unit.
+            deps.extend([requests[parent], parent])
         details = "\n\n".join(f["title"] + "\n" + f["description"] for f in group)
         criteria = [line for f in group for line in f["acceptance_criteria"]]
         request = requests[unit] = Children(unit).add(

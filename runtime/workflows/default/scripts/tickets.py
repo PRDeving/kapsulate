@@ -64,6 +64,10 @@ def ordered_units(plan, title):
                 seen.update(ancestors[dep])
                 seen.add(dep)
         earlier.append((key, paths))
+        # A dependency already reachable through another one needs no direct
+        # scheduling edge. Keep the original declarations for contract lookup.
+        inherited = set().union(*(ancestors[dep] for dep in graph[key]))
+        graph[key] = [dep for dep in graph[key] if dep not in inherited]
         ancestors[key] = seen
     return [(units[key], graph[key]) for key in order]
 

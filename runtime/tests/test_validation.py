@@ -84,6 +84,9 @@ class ValidationTests(unittest.TestCase):
     def test_route_failures_to_the_original_units_in_contract_order_then_revalidate(self):
         fixes = [dict(unit=u, title="Fix", description="API mismatch", acceptance_criteria=["Pass e2e"])
                  for u in ("client", "provider")]
+        # A reduced edge must still order fixes when the intermediate unit is unchanged.
+        self.snapshot["units"].insert(1, dict(id="bridge", repo="app", prerequisites=["provider"]))
+        self.snapshot["units"][-1]["prerequisites"] = ["bridge"]
         fixes.append(dict(fixes[0], title="Second defect", description="Missing cleanup",
                           acceptance_criteria=["Cleanup runs"]))
         failed = dict(self.report, verdict="changes_requested", fixes=fixes)

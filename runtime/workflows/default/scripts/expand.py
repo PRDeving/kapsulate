@@ -14,10 +14,12 @@ def expand(task):
     initiative = bd("show", root)[0]
     plan_id = meta["plan"]
     if meta.get("research"):
-        plan_id, pending = select(task, meta, initiative)
+        plan, pending = select(task, meta, initiative)
         if pending:
             return pending
-    plan = records(plan_id)["plan"]
+        plan_id = plan["ticket"]
+    else:
+        plan = records(plan_id)["plan"]
     title = plan["result"].get("title") or initiative["title"]
     order = ordered_units(plan["result"], title)
     fill_root(initiative, plan["result"])

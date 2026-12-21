@@ -19,7 +19,7 @@ prompt = sys.stdin.read()
 assert "--model" in sys.argv and "kapsulate" in prompt.lower()
 task = os.environ.get("KAPSULATE_TASK_ID")
 agent = os.environ["KAPSULATE_AGENT"]
-skills = {"researcher": "kapsulate-context", "plan-reviewer": "kapsulate-context",
+skills = {"researcher": "kapsulate-context", "plan-reviewer": "kapsulate-context", "plan-arbitrator": "kapsulate-context",
           "arbitrator": "kapsulate-context", "validator": "kapsulate-context", "investigator": "kapsulate-context", "planner": "task-splitting", "developer": "development", "reviewer": "code-review",
           "workflow-specialist": "workflow-management", "operations": "kapsulate-context"}
 if agent not in ("task-classifier", "ticket-assistant"):
@@ -102,12 +102,30 @@ elif agent == "arbitrator":
 elif agent == "researcher":
     result = dict(risk="low", summary="File", inventory=[
         dict(id="file", source="request", consumer="test", stimulus="Read", expected="File", check="test -s result")])
-elif agent == "plan-reviewer":
-    result = dict(verdict="approved", summary="Checked")
+elif agent in ("plan-reviewer", "plan-arbitrator"):
+    result = dict(verdict="approved", summary="Checked", findings=[], resolved=[], question=None)
+    if (Path.home() / "audit").exists():
+        assert "dependencies" in prompt and "inventory" in prompt
+        finding = dict(id="P1", unit="a", severity="structural", inventory_id="file",
+                       detail="Read the first byte", expected="Nonempty", check="test -s result",
+                       justification="Check before delivery")
+        if agent == "plan-arbitrator":
+            finding["severity"] = "functional"
+        result.update(verdict="revise", findings=[finding])
 elif agent == "planner":
     matrix = [dict(inventory_id="file", criterion=1, scenario="Delivery", expected="File exists", check="test -s result")]
     result = dict(title="Write result", repo=".", summary="Create the result file", action="implement", question=None,
                   exclusions=[], acceptance_criteria=["has file"], acceptance_matrix=matrix, subtasks=[])
+    if (Path.home() / "audit").exists():
+        units = [dict(key=k, repo=".", title=k, description="Scope " + k, acceptance_criteria=["Check " + k],
+                      dependency_reasons=[], acceptance_matrix=matrix, write_paths=[], provides_contracts=[],
+                      requires_contracts=[], depends_on=[]) for k in ("a", "b")]
+        if row["metadata"].get("targets"):
+            assert row["metadata"]["targets"] == ["a"]
+            units[0]["description"] = "Amended A"
+            result.update(action="amend", subtasks=units[:1], acceptance_matrix=[])
+        else:
+            result.update(action="split", subtasks=units, acceptance_matrix=[])
     if (Path.home() / "split").exists():
         rows = json.loads(subprocess.check_output(["bd", "comments", task, "--json"]))
         if not any('"action": "needs_input"' in c["text"] for c in rows):
@@ -523,6 +541,21 @@ exit 1
         self.wait_for(lambda: "action:initialize" in self.cli("explain", task)["task"].get("labels", []))
         run, = [r for r in self.cli("runs") if r["agent"] == "task-classifier"]
         self.assertEqual((run["runner"], run["model"]), ("codex", "gpt-6-luna"))
+
+    def test_plan_arbitration_enriches_only_affected_unit(self):
+        (self.root / "home/audit").touch()
+        self.cli("pause", "--hook", "develop")
+        task = self.call("bd", "create", "--type", "task", "--title", "Audit", "--silent")
+        self.wait_for(lambda: any(r["hook"] == "expand" and r["status"] == "completed"
+                                 and r["result"]["status"] == "expanded" for r in self.cli("runs")))
+        units = {c["metadata"]["key"]: c["metadata"] for c in json.loads(
+            self.call("bd", "children", task, "--json")) if "role:unit" in c["labels"]}
+        self.assertIn("Amended A", units["a"]["description"])
+        self.assertEqual("Read the first byte", units["a"]["acceptance_matrix"][-1]["scenario"].split("] ")[-1])
+        self.assertEqual("Scope b", units["b"]["description"])
+        self.assertEqual(1, len(units["b"]["acceptance_matrix"]))
+        hooks = [r["hook"] for r in self.cli("runs")]
+        self.assertEqual((2, 2, 1), tuple(hooks.count(h) for h in ("plan", "assess", "judge-plan")))
 
     def test_question_and_split(self):
         (self.root / "home/split").touch()
