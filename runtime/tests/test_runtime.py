@@ -398,6 +398,9 @@ agents:
                 self.assertEqual(request["run_id"], env["BEADS_ACTOR"])
                 self.assertIn(task["title"], prompt)
                 self.assertIn("binary decision", prompt)
+                self.assertIn("original user's language", prompt)
+                self.assertIn("what each choice changes", prompt)
+                self.assertIn("how the answer will be used", prompt)
                 self.assertIn('"options":["Yes","No"]', prompt)
                 for command in ("bd create", "bd update ID --status", "bd delete", "--if-revision", "--dry-run"):
                     self.assertIn(command, prompt)
@@ -739,7 +742,7 @@ agents:
                 title = args[args.index("--title") + 1]
                 self.assertLessEqual(len(title.encode()), 500)
                 self.assertEqual(title, expected)
-                self.assertIn(text + ("\n\nOptions\n- One\n- Two" if options else ""),
+                self.assertIn(text + ("\n\n- One\n- Two" if options else ""),
                               args[args.index("--description") + 1])
                 row = dict(title=title, status="closed", close_reason="Two")
                 if "--metadata" in args:
@@ -862,6 +865,29 @@ agents:
         self.assertEqual(e.command({"command": "agents"})[worker.SPECIALIST]["model"], "sonnet")
         self.assertFalse(e.command({"command": "status"})["specialist_error"])
 
+    def test_ask_opens_with_context_and_keeps_the_decision_separate(self):
+        from app.runtime import beads
+        issue = dict(id="dev", title="Restore uploads", description="Internal work notes")
+        context = "An upload can stop when you lose the connection. We can resume it or start over."
+        for question, summary, expected in [
+                (dict(text="Resume uploads?", options=["Resume", "Start over"], decision_key="uploads:resume"),
+                 context, context + "\n\nResume uploads?\n\n- Resume\n- Start over"),
+                ("Which folder?", "The recovered files need a destination.",
+                 "The recovered files need a destination.\n\nWhich folder?"),
+                ("Which folder?", None, "Restore uploads\n\nWhich folder?")]:
+            with self.subTest(question=question), patch.object(beads, "show", return_value=issue), \
+                    patch.object(beads, "bd", side_effect=[[], [], {"id": "q"}, None]) as bd, \
+                    patch.object(beads, "update"):
+                beads.apply("dev", "r", {"ask": {"from": "choice"}}, dict(choice=question, summary=summary))
+                args = bd.call_args_list[2].args
+                self.assertEqual(expected + "\n\n@dev", args[args.index("--description") + 1])
+                self.assertEqual(question if isinstance(question, str) else question["text"],
+                                 args[args.index("--title") + 1])
+                if isinstance(question, dict):
+                    metadata = json.loads(args[args.index("--metadata") + 1])
+                    self.assertEqual(question["decision_key"], metadata["decision_key"])
+                    self.assertEqual(question["options"], metadata["question_options"])
+
     def test_sibling_questions_share_a_real_blocker_and_keep_unrelated_decisions_separate(self):
         from app.runtime import beads
         rows, links = [], []
@@ -878,7 +904,8 @@ agents:
 
         def ask(task, root, options):
             issue = dict(id=task, metadata=dict(initiative=root, repo="app"))
-            beads.ask(task, task, dict(text="Which target for BFF?", options=options), issue=issue)
+            beads.ask(task, task, dict(text="Which target for BFF?", options=options), issue=issue,
+                      summary=f"Different explanation for {task}")
 
         with patch.object(beads, "bd", bd), patch.object(beads, "show", return_value={}):
             ask("a", "root", ["A", "B"])

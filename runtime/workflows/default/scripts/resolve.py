@@ -29,7 +29,10 @@ def recommend(task, blocked, result):
                 track(task["id"], target)
                 return dict(result, action="recovering")
     return dict(result, action="needs_input",
-                question="Automatic recovery could not confirm a safe retry. How should this task proceed?")
+                summary=f"Work stopped on “{blocked.get('title') or target}”. "
+                        "We could not confirm that starting again would be safe. "
+                        "Repeating a step could duplicate work already done.",
+                question=f"How should we proceed with task {target}?")
 
 
 def resolve(task, result):

@@ -224,8 +224,23 @@ def execute(folder, request):
             text += "\nPrepared workspace: " + json.dumps(info, ensure_ascii=False)
         contract = schema(file(root, request["output"]))
         for field in request.get("ask_fields", []):
+            properties = contract.get("properties", {})
+            if field not in properties:
+                continue
+            if properties.get("summary", {}).get("type") == "string":
+                text += (
+                    f"\nWhen asking in {field}, write summary for the person making the decision. "
+                    "It opens the question description. In 2-4 short sentences, explain the goal, "
+                    "what is unclear or blocking progress, and what each choice changes for the user. "
+                    "For free-form input, explain how the answer will be used. Assume no knowledge "
+                    "of the code or ticket history. Use the original user's language for the explanation, "
+                    "question and choices. Avoid jargon, internal IDs, logs and secrets. Keep the question "
+                    "itself short. For example, 'We want to make sure your upload survives a lost connection. "
+                    "We can test that an upload already in progress resumes, or also add a way to start "
+                    "a new upload offline. The second choice changes what users can do.'"
+                )
             # The classifier has its own mandatory binary question contract.
-            if action["agent"] != CLASSIFIER and field in contract.get("properties", {}):
+            if action["agent"] != CLASSIFIER:
                 text += (
                     f"\nWhen asking the user a question in {field}, try to present a single "
                     "binary decision. If the contract allows it, return an object with text and options. "

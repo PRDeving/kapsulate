@@ -113,6 +113,11 @@ An unclear target triggers a question. An obstacle blocks the operation with
 
 ## Questions and investigations
 
+The description starts with a plain-language explanation in `summary`.
+When asking for input, use the original request's language and describe
+the goal, why a decision is needed and what each answer would change.
+Assume the reader has no access to the code or ticket history.
+
 Before returning `needs_input`, check `task.py --questions` and the current
 dependencies. Reuse an existing decision by copying its text and options.
 The runtime shares one blocking question in the same initiative and

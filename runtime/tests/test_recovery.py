@@ -171,7 +171,10 @@ class RecoveryTests(unittest.TestCase):
         with patch.object(escalate, "bd", return_value=[self.task]):
             self.assertEqual("dismiss", escalate.escalation(report)["action"])
             report["labels"].append("execution-failed")
-            self.assertEqual("needs_input", escalate.escalation(report)["action"])
+            question = escalate.escalation(report)
+            self.assertEqual("needs_input", question["action"])
+            self.assertIn(self.task["title"], question["summary"])
+            self.assertIn("dev", question["question"])
             self.task["updated_at"] = "later"
             self.assertEqual("dismiss", escalate.escalation(report)["action"])
 
@@ -181,6 +184,12 @@ class RecoveryTests(unittest.TestCase):
         result = dict(action="resume", summary="Interrupted", fixes=[], question=None)
         self.task.update(status="blocked", labels=["execution-failed"], updated_at="time")
         with patch.object(resolve, "bd", return_value=[self.task]), patch.object(resolve, "command") as command:
+            command.return_value = "[]"
+            question = resolve.resolve(report, result)
+            self.assertEqual("needs_input", question["action"])
+            self.assertIn("duplicate work", question["summary"])
+            self.assertIn("dev", question["question"])
+            command.reset_mock()
             command.side_effect = [json.dumps([self.run]), "{}", ""]
             self.assertEqual("recovering", resolve.resolve(report, result)["action"])
             self.assertEqual(command.call_args.args, ("bd","dep","add","report","dev"))

@@ -20,9 +20,11 @@ def escalation(ticket):
             or "manual" in source["labels"] or not any("execution-failed" in row["labels"]
                                                        for row in (ticket, source))):
         return skip
-    return dict(action="needs_input", summary="Recovery requires human guidance.", fixes=[],
-                question=f"The interrupted task {target} could not be recovered automatically. "
-                         "What should the investigator check before proceeding?")
+    return dict(action="needs_input", fixes=[],
+                summary=f"Work stopped on “{source.get('title') or target}”. "
+                        "The automatic checks could not find a safe way to continue. "
+                        "Your answer will guide the next check before work resumes.",
+                question=f"What should we check before continuing task {target}?")
 
 
 if __name__ == "__main__":

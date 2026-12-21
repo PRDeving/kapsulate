@@ -417,8 +417,14 @@ matters needing attention.
 
 ## Questions and answers
 
-An agent can ask for one decision with two alternatives. For dashboard
-buttons, let the schema for `ask.from` accept an object like either example.
+When an outcome uses `ask`, the result's `summary` opens the question
+description. Explain the goal, the obstacle and the practical effect of
+each choice in the user's language. For an open question, explain how the
+answer will be used. Keep the question itself short. For example, a summary
+could say "The changes are ready on your computer. Publishing lets the team
+review them online. Waiting keeps them local for now."
+
+For dashboard buttons, let the schema for `ask.from` accept an object like either example.
 
 ```json
 {"text": "Publish the branch?", "options": ["Yes", "No"]}
@@ -431,7 +437,9 @@ buttons, let the schema for `ask.from` accept an object like either example.
 Use distinct choices of at most 80 characters each. The system classifier
 requires two choices for every routing question. Other agents can use
 a string question for free-form data such as a domain name when their
-schema allows it. Users can always type a response.
+schema allows it. Users can always type a response. For older workflows
+without a summary, the task title provides context. Changing the explanation
+does not create a new decision or change the answer options.
 Buttons send the position and question version. The node checks that the
 question is open and unchanged, then records the literal choice as the
 close reason without running the ticket assistant.

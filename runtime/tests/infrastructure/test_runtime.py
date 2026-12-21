@@ -55,7 +55,10 @@ if agent == "task-classifier":
     elif data["title"] == "Automate":
         if not data["answers"]:
             assert "binary decision" in prompt
-            result.update(route="needs_input", question=dict(text="What should I automate?",
+            assert "what each choice changes" in prompt
+            result.update(route="needs_input",
+                          summary="A monitor checks regularly. A hook runs when something happens.",
+                          question=dict(text="What should I automate?",
                           options=["Configure a monitor", "Configure a hook"]))
         else:
             assert data["answers"] == [dict(question="What should I automate?", answer="Configure a monitor")]
@@ -129,7 +132,9 @@ elif agent == "planner":
     if (Path.home() / "split").exists():
         rows = json.loads(subprocess.check_output(["bd", "comments", task, "--json"]))
         if not any('"action": "needs_input"' in c["text"] for c in rows):
-            result.update(action="needs_input", acceptance_matrix=[], question="Which repository?")
+            assert "how the answer will be used" in prompt
+            result.update(action="needs_input", acceptance_matrix=[], question="Which repository?",
+                          summary="Several projects are available. Your answer tells us where to make the changes.")
         else:
             result.update(action="split", acceptance_matrix=[], subtasks=[
                 dict(key="a", repo=".", title="First", description="Scope A", acceptance_criteria=["Check A"], dependency_reasons=[], acceptance_matrix=matrix, write_paths=[], provides_contracts=[], requires_contracts=[], depends_on=[]),
@@ -440,6 +445,8 @@ exit 1
         self.assertEqual("open", self.cli("explain", question["id"])["task"]["status"])
         row, = db.execute("SELECT value FROM settings WHERE key=?", ("board:" + question["id"],)).fetchone()
         published = json.loads(row)
+        self.assertTrue(published["description"].startswith(
+            "A monitor checks regularly. A hook runs when something happens.\n\nWhat should I automate?"))
         self.assertEqual(["Configure a monitor", "Configure a hook"], published["question_options"])
         message = f"/kapsulate-answer @{question['id']} {published['question_version']} 1"
         receipt = json.loads(subprocess.check_output(
@@ -562,7 +569,8 @@ exit 1
         (self.root / "home/correction").touch()
         task = self.call("bd", "create", "--type", "task", "--title", "Split", "--silent")
         questions = self.wait_for(lambda: json.loads(self.call("bd", "list", "--type", "question", "--json")))
-        self.assertIn("Which repository?", questions[0]["description"])
+        self.assertTrue(questions[0]["description"].startswith(
+            "Several projects are available. Your answer tells us where to make the changes.\n\nWhich repository?"))
         self.assertTrue(questions[0]["acceptance_criteria"].strip())
         self.assertIn("question", questions[0]["labels"])
         self.assertIn("awaiting-human", questions[0]["labels"])

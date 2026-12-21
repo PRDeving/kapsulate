@@ -298,7 +298,7 @@ def decisions(scope):
                    if row["status"] == "closed" else None)
 
 
-def ask(task, run_id, question, *, issue=None):
+def ask(task, run_id, question, *, issue=None, summary=None):
     text = question if isinstance(question, str) else question["text"]
     require(text.strip(), "Empty question")
     marker = "question:" + run_id
@@ -318,9 +318,14 @@ def ask(task, run_id, question, *, issue=None):
                 rows = [candidate]
                 break
     if not rows:
-        description = f"A decision is needed to continue {task}.\n\n{text}"
+        # Explain the decision without making the explanation part of its identity.
+        context = summary.strip() if isinstance(summary, str) else ""
+        if not context or context == text.strip():
+            context = (issue or {}).get("title", "").strip()
+        description = f"{context}\n\n{text}" if context and context != text.strip() else text
         if options:
-            description += "\n\nOptions\n" + "\n".join("- " + option for option in options)
+            description += "\n\n" + "\n".join("- " + option for option in options)
+        description += f"\n\n@{task}"
         title = short_title(text)
         fields = {"decision_scope": scope} if scope else {}
         if key:
@@ -434,7 +439,7 @@ def apply(task_id, run_id, action, result, owner=None, guard=None, run=None):
             apply(task_id, run_id, step, result, owner, run=run)
         return ids
     elif "ask" in action:
-        ask(task_id, run_id, result[action["ask"]["from"]], issue=task)
+        ask(task_id, run_id, result[action["ask"]["from"]], issue=task, summary=result.get("summary"))
         update(show(task_id), {"status": "open", "unassign": True}, owner)
     elif "create_subtasks" in action:
         options = action["create_subtasks"]
