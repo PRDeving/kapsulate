@@ -3,6 +3,7 @@ import json
 import sys
 
 from integration import prepare
+from reviews import context
 from initiative import Project, bd, check, records
 
 task = json.load(sys.stdin)["task"]["id"]
@@ -21,6 +22,7 @@ for name, provider in meta.get("contract_sources", {}).items():
     source.git("merge-base", "--is-ancestor", tip, source.verify())
     sources.append(dict(name=name, unit=provider, cwd=str(source.tree), commit=tip))
 info = prepare(Project(meta["initiative"], meta["repo"]), meta, task)
+info.update(context(meta))
 if sources:
     info["contracts"] = sources
 if "development" in meta:

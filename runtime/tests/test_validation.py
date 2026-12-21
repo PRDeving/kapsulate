@@ -17,6 +17,7 @@ with patch.object(sys, "path", [str(FLOW / "scripts"), *sys.path]):
 
 def unit(key, repo, provides=(), requires=()):
     return dict(key=key, repo=repo, provides_contracts=list(provides), requires_contracts=list(requires),
+                acceptance_matrix=[dict(criterion=1, scenario="Order", expected="Compatible", check="e2e")],
                 title=key, description=key, write_paths=[key], acceptance_criteria=["Compatible"], depends_on=[])
 
 
@@ -30,7 +31,7 @@ def report(heads):
 class ContractTests(unittest.TestCase):
     def test_consumers_share_one_prerequisite_even_across_repositories(self):
         plan = dict(title="Orders", action="split", repo=None, summary="Feature", question=None,
-                    acceptance_criteria=["Compatible"], subtasks=[
+                    acceptance_criteria=["Compatible"], acceptance_matrix=[], subtasks=[
                         unit("server", "app", requires=["api"]), unit("ui", "web", requires=["api"]),
                         unit("docs", "app"), unit("interface", "app", provides=["api"])])
         worker.check(FLOW, "schemas/planning.json", plan)

@@ -38,3 +38,10 @@ Declare the same stable name in its provides_contracts and in each consumer's
 requires_contracts. Include both sides even across repositories. An existing
 stable contract needs no new task. Cite its version and path in both briefs.
 Identify full build, test and integration commands for final verification.
+
+Build acceptance_matrix before development. Put it on the root for implement,
+on each subtask for split, and use [] elsewhere. Map each row to the one-based
+index of its unit's acceptance_criteria in criterion. Specify the scenario,
+expected observable result and reproducible check. Cover every criterion.
+Split broad compatibility suites by independently testable behavior. Share
+only the fixtures or contracts that truly need a common prerequisite.

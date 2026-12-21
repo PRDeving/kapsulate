@@ -147,6 +147,8 @@ hooks:
       - agent: reviewer
         workspace: input
         output: schemas/review.json
+      - script: scripts/reviews.py
+        output: schemas/review.json
     outcomes:
       - when: {verdict: approved}
         transition: {status: closed, unassign: true}

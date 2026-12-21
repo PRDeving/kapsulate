@@ -8,7 +8,7 @@ Return repo, reviewed_commit, reviewed_run, summary, findings and verdict.
 Use the prepared environment's delivery_run as reviewed_run. Use approved
 only for the verified commit, changes_requested for specific corrections
 and blocked when verification is impossible. If HEAD differs from the
-delivery, request changes and explain the mismatch. Include at least one
+delivery, return blocked and explain the mismatch. Include at least one
 finding when requesting changes. Leave code, branches and tasks unchanged.
 Never push.
 
@@ -24,3 +24,9 @@ Check all changes since the unit started, including earlier rejected rounds.
 
 Check consumers against the approved contract and its test vectors, including
 failure cases. Reject incompatible assumptions even across disjoint paths.
+
+Use the prepared acceptance_matrix and review_history. Review every case
+on the first pass, even after finding a blocker. Return assessments with
+one entry per case ID and concrete evidence. Repeat the full matrix on
+corrections and reconcile earlier findings. Follow the code-review skill
+for finding categories. Never defer a known defect to another round.

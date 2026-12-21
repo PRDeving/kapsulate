@@ -96,16 +96,17 @@ elif agent == "investigator":
                          dict(key="cleanup", title="Fix cleanup", description="Fix /data/workflow/scripts/cleanup.py",
                               acceptance_criteria=["Cleanup handles base merges"])])
 elif agent == "planner":
+    matrix = [dict(criterion=1, scenario="Delivery", expected="File exists", check="test -s result")]
     result = dict(title="Write result", repo=".", summary="Create the result file", action="implement", question=None,
-                  acceptance_criteria=["has file"], subtasks=[])
+                  acceptance_criteria=["has file"], acceptance_matrix=matrix, subtasks=[])
     if (Path.home() / "split").exists():
         rows = json.loads(subprocess.check_output(["bd", "comments", task, "--json"]))
         if not any('"action": "needs_input"' in c["text"] for c in rows):
-            result.update(action="needs_input", question="Which repository?")
+            result.update(action="needs_input", acceptance_matrix=[], question="Which repository?")
         else:
-            result.update(action="split", subtasks=[
-                dict(key="a", repo=".", title="First", description="Scope A", acceptance_criteria=["Check A"], write_paths=[], provides_contracts=[], requires_contracts=[], depends_on=[]),
-                dict(key="b", repo=".", title="Second", description="Scope B", acceptance_criteria=["Check B"], write_paths=[], provides_contracts=[], requires_contracts=[], depends_on=[])])
+            result.update(action="split", acceptance_matrix=[], subtasks=[
+                dict(key="a", repo=".", title="First", description="Scope A", acceptance_criteria=["Check A"], acceptance_matrix=matrix, write_paths=[], provides_contracts=[], requires_contracts=[], depends_on=[]),
+                dict(key="b", repo=".", title="Second", description="Scope B", acceptance_criteria=["Check B"], acceptance_matrix=matrix, write_paths=[], provides_contracts=[], requires_contracts=[], depends_on=[])])
 elif agent == "validator":
     prepared = json.JSONDecoder().raw_decode(prompt.split("Prepared workspace: ")[-1])[0]
     tree, = prepared["repositories"]
@@ -149,10 +150,15 @@ else:
     git("diff", "origin/" + prepared["target_branch"] + "...HEAD")
     result = dict(repo=".", summary="Review", reviewed_commit=git("rev-parse","HEAD"),
                   reviewed_run=prepared["delivery_run"],
+                  assessments=[dict(case_id=c["case_id"], outcome="passed", evidence="test -s result")
+                               for c in prepared["acceptance_matrix"]],
                   verdict="approved", findings=[], question=None)
+    assert len(prepared["review_history"]) == row["metadata"]["round"] - 1
     if (Path.home() / "correction").exists():
         (Path.home() / "correction").unlink()
-        result.update(verdict="changes_requested", findings=["Missing validation"])
+        result["assessments"][0]["outcome"] = "failed"
+        result.update(verdict="changes_requested",
+                      findings=[dict(case_id="C1", category="initial", detail="Missing validation")])
 assert Path(sys.argv[0]).name == "codex"
 assert sys.argv[sys.argv.index("--model")+1] == ("gpt-6-luna" if agent == "task-classifier" else "gpt-6.2-sol")
 Path(sys.argv[sys.argv.index("--output-last-message")+1]).write_text(json.dumps(result))

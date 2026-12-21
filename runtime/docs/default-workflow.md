@@ -361,6 +361,8 @@ hooks:
       - agent: reviewer
         workspace: input
         output: schemas/review.json
+      - script: scripts/reviews.py
+        output: schemas/review.json
     outcomes:
       - when: {verdict: approved}
         transition: {status: closed, unassign: true}
@@ -471,6 +473,21 @@ hooks:
 ```
 
 ## Development and review
+
+The planner maps each unit criterion to one or more observable scenarios,
+expected results and reproducible checks. Single-unit plans carry this
+matrix at the root. Split plans carry it on each subtask. Expansion checks
+the one-based criterion indices before creating any unit. Row IDs start at
+`C1` and remain stable across rounds. Older units get one case per criterion.
+
+Both agents receive the matrix and all earlier unit reviews, including
+commits, findings and evidence. Corrections add cases named `R<first round>.<index>`.
+Developers test related paths together. Reviewers assess every case in
+every round, grouping defects by cause and distinguishing initial failures,
+unresolved findings, regressions and earlier omissions. Late defects still
+count. The final review script blocks incomplete or inconsistent verdicts
+before verification can integrate code or create a development round.
+It checks coverage and consistency. The reviewer evaluates the evidence.
 
 The planner reads `parent.py`. It returns `implement` for one indivisible
 outcome or `split` for two or more. Each split unit has a `repo` relative to

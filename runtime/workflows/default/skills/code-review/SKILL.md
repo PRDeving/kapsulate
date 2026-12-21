@@ -12,7 +12,7 @@ publish or close tasks.
    Verify `repo`, `source_branch` and `target_branch` against the environment.
    Always set `reviewed_run` to that run ID.
 2. Compare `git branch --show-current`, `git status --porcelain` and
-   `git rev-parse HEAD` with the delivery. If HEAD changed, request changes
+   `git rev-parse HEAD` with the delivery. If HEAD changed, return blocked
    and report both the delivered and observed SHAs. Never approve another
    commit.
 3. Read the unit's criteria with `parent.py`. Use `metadata.plan` with
@@ -26,3 +26,20 @@ publish or close tasks.
    include at least one finding with location, impact and evidence. Use
    `blocked` and explain any impediment to verification. Reserve `approved`
    for the verified delivery.
+
+## Evidence across rounds
+
+For approval or changes, return one assessment per acceptance_matrix case.
+Use its exact case_id, outcome passed or failed, and evidence naming the
+test, command or code location and observed result. Check related paths,
+including negative cases and lifecycle transitions. If a necessary check
+cannot be performed, explain the blocker instead of claiming a pass.
+
+Attach findings to failed cases only. Include every blocking defect together,
+grouped by cause, and identify location, impact and reproduction in detail.
+Classify each finding as initial on the case's first assessment, unresolved
+for an outstanding failure, regression for a new break caused by a change,
+or missed for an older defect discovered late. Cite the earlier commit or
+finding and explain why a late defect escaped review. Recheck earlier
+findings against the current commit. Report real defects even when missed
+previously. Keep optional improvements in the summary.

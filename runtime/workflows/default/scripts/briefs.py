@@ -7,7 +7,7 @@ def analysis(root):
         scope += "\n\nRequest criteria\n" + root["acceptance_criteria"]
     return (f"Analyze initiative {root['id']} and identify the required deliverables.\n\n{scope}",
             ["The plan covers the request without expanding its scope.",
-             "Each unit identifies the repository, expected change and verifiable criteria.",
+             "Each independently testable unit has a repository and scenarios for every criterion.",
              "Shared contracts have one defining unit and all consumers identify it.",
              "Dependencies are explicit, with no cycles or unknown references."])
 
@@ -22,6 +22,9 @@ def expansion(plan):
 def unit_scope(info):
     paths = info.get("write_paths")
     scope = f"\nWrite scope: {paths}" if paths else ""
+    for i, row in enumerate(info.get("acceptance_matrix", []), 1):
+        scope += (f"\nC{i} (criterion {row['criterion']}) {row['scenario']} → "
+                  f"{row['expected']} — {row['check']}")
     if info.get("provides_contracts"):
         scope += f"\nDefine and test contracts: {info['provides_contracts']}"
     if info.get("requires_contracts"):

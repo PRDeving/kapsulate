@@ -26,3 +26,8 @@ description: Implement and verify one unit in its prepared worktree.
 
 Return JSON matching the contract. The reviewer owns approval and the
 `publish` hook handles publication.
+
+Before editing a correction, compare review_history with acceptance_matrix.
+List all paths sharing each defect, including analogous failure and cleanup
+paths. Exercise them together. In tests, cite the case IDs, commands and
+observed results, including the previously failing examples.

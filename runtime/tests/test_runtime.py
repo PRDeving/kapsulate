@@ -321,10 +321,10 @@ agents:
             "classify": dict(route="needs_input", responsibilities=[]),
             "operate": dict(status="needs_input", evidence=None),
             "investigate": dict(action="needs_input", fixes=[]),
-            "plan": dict(action="needs_input", repo=None, title="Plan", acceptance_criteria=[], subtasks=[]),
+            "plan": dict(action="needs_input", repo=None, title="Plan", acceptance_criteria=[], acceptance_matrix=[], subtasks=[]),
             "develop": dict(status="needs_input", repo=".", tests=[], source_branch=None,
                             target_branch=None, source_commit=None),
-            "review": dict(verdict="needs_input", repo=".", reviewed_commit="", reviewed_run="run", findings=[]),
+            "review": dict(verdict="needs_input", repo=".", reviewed_commit="", reviewed_run="run", findings=[], assessments=[]),
         }
         for name, result in examples.items():
             hook = self.engine.config["hooks"][name]
@@ -593,7 +593,7 @@ agents:
         # Preparation consumes a script slot. The next stage needs a reviewer slot.
         self.assertFalse(self.engine.capacity(hook))
         stages = config.slots(hook["run"])
-        self.assertEqual([[None], ["reviewer"]], stages)
+        self.assertEqual([[None], ["reviewer"], [None]], stages)
         self.assertIn("Concurrency for reviewer", self.engine.room(stages[1], self.engine.store.runs()))
         self.engine.pause("runner:codex", True)
         after = Engine(self.home, self.home)
@@ -765,9 +765,10 @@ agents:
 
     def test_split_requires_nonempty_descriptions_and_criteria_per_unit(self):
         unit = dict(key="a", title="Search", repo=".", description="Filter by title",
+                    acceptance_matrix=[dict(criterion=1, scenario="Search", expected="Match", check="Query")],
                     acceptance_criteria=["Only matching results appear"], write_paths=[], provides_contracts=[], requires_contracts=[], depends_on=[])
         plan = dict(title="Search", action="split", repo=".", summary="Filter and sort",
-                    question=None, acceptance_criteria=["Results match the query"])
+                    question=None, acceptance_matrix=[], acceptance_criteria=["Results match the query"])
         for update in ({}, {"description": " "}, {"acceptance_criteria": []}, {"acceptance_criteria": [" "]}):
             current = dict(unit, **update)
             if not update:
@@ -777,12 +778,14 @@ agents:
 
     def test_functional_constraints_enforced_after_runner(self):
         plan = dict(title="Feature", action="implement", repo=".", question=None, summary="plan", subtasks=[],
-                    acceptance_criteria=["result"])
+                    acceptance_criteria=["result"],
+                    acceptance_matrix=[dict(criterion=1, scenario="Run", expected="result", check="test")])
         dev = dict(status="implemented", repo="app", summary="ok", tests=["pytest"], source_branch="x",
                    target_branch="main", source_commit="a"*40, question=None)
         review = dict(verdict="approved", question=None, repo="app", summary="ok", findings=[],
+                      assessments=[dict(case_id="C1", outcome="passed", evidence="test")],
                       reviewed_run="run-x", reviewed_commit="a"*40)
-        cases = [("planning", plan, [dict(repo=None), dict(repo="../app"), dict(action="split"),
+        cases = [("planning", plan, [dict(acceptance_matrix=[]), dict(repo=None), dict(repo="../app"), dict(action="split"),
                                      dict(action="needs_input", question="  ")]),
                  ("implementation", dev, [dict(source_commit=None), dict(source_branch=" "), dict(tests=[])]),
                  ("review", review, [dict(reviewed_commit=""), dict(verdict="changes_requested"),

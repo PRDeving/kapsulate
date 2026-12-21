@@ -18,3 +18,9 @@ and keep them outside mounted directories.
 For required contracts, read the approved provider's artifacts and tests
 before editing. Use the supplied contract sources for other repositories.
 Never invent a second definition. Report incompatible contracts explicitly.
+
+Read acceptance_matrix and review_history in the prepared workspace. Report
+the check and observed result for each case ID in tests. On corrections,
+trace every outstanding finding to its cause, fix the entire affected class
+within scope and retest sibling cases and previously passing behavior.
+Explain which evidence resolves each finding, including earlier rounds.

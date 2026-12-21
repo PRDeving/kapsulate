@@ -7,6 +7,7 @@
     "reviewed_commit",
     "summary",
     "findings",
+    "assessments",
     "reviewed_run",
     "question"
   ],
@@ -30,11 +31,28 @@
       "type": "string",
       "pattern": "\\S"
     },
+    "assessments": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["case_id", "outcome", "evidence"],
+        "properties": {
+          "case_id": {"type": "string", "pattern": "\\S"},
+          "outcome": {"type": "string", "enum": ["passed", "failed"]},
+          "evidence": {"type": "string", "pattern": "\\S"}
+        }
+      }
+    },
     "findings": {
       "type": "array",
       "items": {
-        "type": "string",
-        "pattern": "\\S"
+        "type": "object", "additionalProperties": false,
+        "required": ["case_id", "category", "detail"],
+        "properties": {
+          "case_id": {"type": "string", "pattern": "\\S"},
+          "category": {"type": "string", "enum": ["initial", "unresolved", "regression", "missed"]},
+          "detail": {"type": "string", "pattern": "\\S"}
+        }
       }
     },
     "reviewed_run": {

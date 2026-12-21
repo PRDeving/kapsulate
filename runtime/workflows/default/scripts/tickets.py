@@ -4,6 +4,7 @@ from graphlib import TopologicalSorter
 from pathlib import PurePosixPath
 
 import briefs
+import reviews
 from initiative import bd, check, command, records
 
 
@@ -17,6 +18,8 @@ def ordered_units(plan, title):
         items = [dict(key="main", title=plan.get("title") or title, description=plan["summary"],
                       repo=plan["repo"], depends_on=[],
                       acceptance_criteria=plan["acceptance_criteria"])]
+        if "acceptance_matrix" in plan:
+            items[0]["acceptance_matrix"] = plan["acceptance_matrix"]
     else:
         check(plan["action"] == "split", "Plan awaiting resolution")
         items = plan["subtasks"]
@@ -24,6 +27,8 @@ def ordered_units(plan, title):
     check(units and len(units) == len(items), "Duplicate keys or empty plan")
     providers = {}
     for key, item in units.items():
+        if "acceptance_matrix" in item:
+            reviews.cases(item)
         for contract in item.get("provides_contracts", []):
             check(contract not in providers, "Ambiguous contract provider: " + contract)
             providers[contract] = key
