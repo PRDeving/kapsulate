@@ -9,6 +9,7 @@
     "action": {
       "type": "string",
       "enum": [
+        "amend",
         "implement",
         "split",
         "needs_input",
@@ -33,6 +34,21 @@
       },
       "uniqueItems": true
     },
+    "acceptance_matrix": {
+      "type": "array", "uniqueItems": true,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["inventory_id", "criterion", "scenario", "expected", "check"],
+        "properties": {
+          "inventory_id": {"type": "string", "pattern": "\\S"},
+          "criterion": {"type": "integer"},
+          "scenario": {"type": "string", "pattern": "\\S"},
+          "expected": {"type": "string", "pattern": "\\S"},
+          "check": {"type": "string", "pattern": "\\S"}
+        }
+      }
+    },
+    "exclusions": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"inventory_id": {"type": "string", "pattern": "\\S"}, "reason": {"type": "string", "pattern": "\\S"}}, "required": ["inventory_id", "reason"]}},
     "subtasks": {
       "type": "array",
       "items": {
@@ -60,6 +76,20 @@
             "minItems": 1,
             "uniqueItems": true
           },
+          "acceptance_matrix": {
+            "type": "array", "minItems": 1, "uniqueItems": true,
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["inventory_id", "criterion", "scenario", "expected", "check"],
+              "properties": {
+                "inventory_id": {"type": "string", "pattern": "\\S"},
+                "criterion": {"type": "integer"},
+                "scenario": {"type": "string", "pattern": "\\S"},
+                "expected": {"type": "string", "pattern": "\\S"},
+                "check": {"type": "string", "pattern": "\\S"}
+              }
+            }
+          },
           "provides_contracts": {
             "type": "array", "uniqueItems": true,
             "items": {"type": "string", "pattern": "^[a-z][a-z0-9._-]*$"}
@@ -73,6 +103,7 @@
             "items": {"type": "string", "pattern": "^[^/]+(?:/[^/]+)*$"},
             "uniqueItems": true
           },
+          "dependency_reasons": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"key": {"type": "string", "pattern": "\\S"}, "reason": {"type": "string", "pattern": "\\S"}}, "required": ["key", "reason"]}},
           "depends_on": {
             "type": "array",
             "items": {
@@ -92,9 +123,11 @@
           "description",
           "title",
           "acceptance_criteria",
+          "acceptance_matrix",
           "provides_contracts",
           "requires_contracts",
           "write_paths",
+          "dependency_reasons",
           "depends_on"
         ]
       }
@@ -133,6 +166,8 @@
     "repo",
     "summary",
     "acceptance_criteria",
+    "acceptance_matrix",
+    "exclusions",
     "subtasks",
     "question"
   ],
@@ -154,6 +189,7 @@
           "acceptance_criteria": {
             "minItems": 1
           },
+          "acceptance_matrix": {"minItems": 1},
           "subtasks": {
             "maxItems": 0
           }
@@ -170,6 +206,7 @@
       },
       "then": {
         "properties": {
+          "acceptance_matrix": {"maxItems": 0},
           "subtasks": {
             "minItems": 2
           },

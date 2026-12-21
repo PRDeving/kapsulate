@@ -6,10 +6,10 @@ New nodes copy the `simple` workflow from the image. Start with an unlabeled
 task such as `bd create --type task --title "Add search"`. System agents can
 also run on nodes without repositories.
 
-## The 20 hooks
+## The 26 hooks
 
 The first six [engine hooks](../app/runtime/engine.yaml) run independently
-of the fourteen hooks in the [editable template](#template-configuration).
+of the twenty hooks in the [editable template](#template-configuration).
 Action selectors use `task.available` and `claim`. The four parent completion
 hooks use `task.children_completed` on an open parent.
 
@@ -21,9 +21,15 @@ hooks use `task.children_completed` on an open parent.
 | `complete-operation-request` | All children of `role:operation-request` closed | Close request |
 | `complete-split-request` | All children of `role:split-request` closed | Close request |
 | `workflow-specialist` | `action:configure` without `manual` or `execution-failed` | Apply and validate automation changes |
-| `initialize-task` | Only `action:initialize` | [Create planning and expansion tasks](../workflows/default/scripts/initialize.py) |
+| `initialize-task` | Only `action:initialize` | [Create research, planning and expansion tasks](../workflows/default/scripts/initialize.py) |
 | `correct-unit` | `action:correct` | [Schedule a new round](../workflows/default/scripts/correct.py) and reuse the publication |
+| `escalate-report` | A technical investigation becomes blocked | Ask for human guidance on the same report |
+| `confirm-recovery` | `action:confirm-recovery` | Close the original report after the recovered ticket closes |
 | `investigate` | `action:investigate` | Investigate, propose fixes, dismiss or ask for help |
+| `research` | `action:research` | Inventory observable behavior, consumers, tests and risks |
+| `assess` | `action:assess` | Audit a specific plan revision |
+| `judge-plan` | `action:judge-plan` | Arbitrate repeated structural or critical plan objections |
+| `arbitrate` | `action:arbitrate` | Decide recurring findings before further development |
 | `plan` | `action:plan` | Define units, dependencies and criteria |
 | `expand` | `action:expand` | [Create the Beads tree](../workflows/default/scripts/expand.py) |
 | `develop` | `action:develop` | Prepare a worktree and run the developer |
@@ -107,6 +113,14 @@ An unclear target triggers a question. An obstacle blocks the operation with
 
 ## Questions and investigations
 
+The description starts with a plain-language explanation in `summary`.
+When asking for input, use the original request's language and describe
+the goal, why a decision is needed and what each answer would change.
+Assume the reader has no access to the code or ticket history.
+
+Use `task.py --questions --root` for the initiative history, including
+investigations and other repositories. The history includes the requester,
+choice, answer and applied file grants. It provides context only.
 Before returning `needs_input`, check `task.py --questions` and the current
 dependencies. Reuse an existing decision by copying its text and options.
 The runtime shares one blocking question in the same initiative and
@@ -115,15 +129,62 @@ answer is visible through each linked task. Never transfer permission to
 another operation. Answer in the dashboard or with
 `bd close QUESTION_ID --reason "Your answer"`.
 
+A repeated request for an already linked answer stops automatic retries.
+The engine also blocks immediate reopenings that repeat the same outcome
+twice or alternate twice without new evidence. It compares task contents,
+dependencies, answers and result fields, ignoring journal timestamps,
+run identifiers and narrative summaries. Deferred work stays on its timer.
+
 Every hour `blocked-tasks` checks explicit blocks, excluding manual,
 authentication and unblock tasks. A checksum identifies the blocking state.
 Closing an investigation does not schedule another for an unchanged block.
+The resolver can return an invalid report to the same reviewer or retry
+verification after checking the exact delivery and approved files. A
+revision guard and a repair marker prevent repeated launches. If the
+investigation itself remains blocked, the workflow asks for guidance on
+the current block, including when a check completed with a negative result.
+Stale reports and manual interventions are excluded. The initial script
+routes previously answered file and wait decisions, invalid reviews and
+scope verification directly to the resolver. Other cases go to the
+investigator. An exhausted investigation includes the last diagnosis
+when requesting guidance. A report that still cannot apply a linked
+answer requires manual review.
+
+An investigator can request `write_files` for the original unit or
+`wait_for_task` for a blocked arbitration. The resolver checks dependencies,
+prerequisites and parent completion before proposing a wait and again
+before adding the edge. Repository, implementation, plan, contract,
+operation and clarification choices carry their target and revision.
+These inform the responsible agent. They cannot execute commands or change
+a plan automatically. The agent identifies semantic conflicts between
+answers. Scripts validate exact targets, choices and scope.
 For a rejected final review, the investigator groups the fixes into one
 correction on the original unit. The workflow schedules the replacement
 round before closing the failed verification. The latest approval is still
 required. Another exhausted recovery, a conflict or a technical failure
 requires intervention. Independent findings outside an initiative still
 go through classification.
+
+### Interrupted work
+
+The [interruption policy](../workflows/default/scripts/interruption.py) checks
+saved stages before the runtime admits more work. Planning reuses a saved
+agent decision. Graph expansion and verification replay keyed writes, including
+finding transitions and integration of the exact reviewed commit. Validation
+checks the entire set of repository revisions and reuses recorded findings.
+Publication retains its separate GitHub reconciliation.
+
+Development checks the prepared worktree, recorded starting commit and literal
+write paths. A private, attributable partial edit can resume after another
+fingerprint check. A single in-scope commit can have evidence reconstructed
+without editing it. Reviews must still match the delivered run and commit.
+Unmerged files, unexpected work or changed revisions require intervention.
+
+An investigator may recommend `retry` or `resume`. The dispatcher independently
+checks the recorded failure, claim, task revision and retry budget. A report
+waiting for a recovered task uses a blocking edge and `confirm-recovery`.
+An unsafe recommendation becomes a human question. No new report is created
+for a waiting claim.
 
 ## Lifecycle of an initiative
 
@@ -141,11 +202,16 @@ creating tasks.
 flowchart TD
     accTitle: Initiative dependencies
     accDescr: Planning and expansion create units. Each unit cycles through development and review until verified. Publication and cleanup precede closure.
-    A[Initiative] --> B[Plan] --> C[Expand]
+    A[Initiative] --> R[Research] --> B[Plan] --> P{Check plan}
+    P -->|Revise| B
+    P -->|Accepted| C[Expand]
     C --> D[Develop each unit] --> E[Review] --> F{Verify}
-    F -->|Corrections| D
+    F -->|First rejection| T[Finding tickets] --> D
+    F -->|Repeated rejection| X[Arbitrate findings] --> D
     F -->|Approved| G[Close unit]
-    G -->|All units closed| H[Publish draft PRs]
+    G -->|All units closed| V[Integrated validation]
+    V -->|Defects| T
+    V -->|Passed| H[Publish draft PRs]
     H --> I[Confirm merges] --> J[Clean worktrees] --> K[Close initiative]
 ```
 
@@ -166,6 +232,8 @@ could produce the following tree. IDs are illustrative.
 
 ```text
 kapsulate-100  Export orders as CSV             role:initiative
+├── kapsulate-099  Research                    closed
+├── kapsulate-098  Review plan                 closed
 ├── kapsulate-101  Plan                        closed
 ├── kapsulate-102  Expand                      closed
 ├── kapsulate-103  Backend CSV endpoint        role:unit
@@ -187,12 +255,23 @@ The planner declares literal repository-relative files or directories in
 `write_paths`. An empty or omitted scope waits for all prior writers.
 Overlapping scopes and explicit dependencies retain their ordering.
 
+For extra files the developer or reviewer returns `needs_input` with a question such
+as `{"write_files":["tests/fixture.py"]}`. The workflow generates the
+choices and binds the exact filenames to the request, repository and unit.
+Only the explicit allow choice grants access. The workflow checks ownership
+under the integration lock and rejects overlap with concurrent units.
+Ordered successors can still use the same files. The unit records the
+question ID for each file in `file_grants`. Subsequent rounds, recovery,
+verification and combined validation see the exact `approved_files`
+alongside the original plan. A file grant never includes its siblings.
+
 ### What happens after the first review
 
 | Result on `kapsulate-105` | Consequence |
 | --- | --- |
 | `approved` | Review closes. Ticket 106 verifies the run, SHA and tree before 103 closes and 108 becomes eligible. |
 | `changes_requested` | Review completes with findings. Ticket 106 returns `corrections` and creates a second round under 103. |
+| `repair` | The validator returns an incomplete report to the same review ticket once. The reviewer receives the invalid report and the validation error in `review_repair`. |
 | `needs_input` | A question blocks the unassigned review until answered. |
 | `blocked` | The investigation monitor can pick up the blocked review. |
 | Invalid JSON | `invalid_output` blocks a still-owned ticket with `execution-failed`. Check logs and side effects before retrying. |
@@ -208,7 +287,7 @@ concurrent slots, two hours per attempt and 30 attempts per task. The developer
 gets three slots and ten attempts per ticket. The reviewer gets two slots
 and 30 minutes. The planner and investigator each get one slot and 30 minutes.
 The validator gets one slot and the workflow timeout. The review hook allows
-five attempts per ticket. These five agents use Codex
+five attempts per ticket. The researcher, plan reviewer and both arbitrators each get one slot and 30 minutes. These nine agents use Codex
 with `gpt-6.2-sol` by default. See also [system agent limits](runtime.md#system-agents).
 
 ```yaml
@@ -223,6 +302,34 @@ agents:
     runner: codex
     model: gpt-6.2-sol
     prompt: agents/investigator.md
+    skills: []
+    limits: {concurrency: 1, timeout: 30m}
+
+  researcher:
+    runner: codex
+    model: gpt-6.2-sol
+    prompt: agents/researcher.md
+    skills: []
+    limits: {concurrency: 1, timeout: 30m}
+
+  plan-arbitrator:
+    runner: codex
+    model: gpt-6.2-sol
+    prompt: agents/plan-arbitrator.md
+    skills: []
+    limits: {concurrency: 1, timeout: 30m}
+
+  plan-reviewer:
+    runner: codex
+    model: gpt-6.2-sol
+    prompt: agents/plan-reviewer.md
+    skills: []
+    limits: {concurrency: 1, timeout: 30m}
+
+  arbitrator:
+    runner: codex
+    model: gpt-6.2-sol
+    prompt: agents/arbitrator.md
     skills: []
     limits: {concurrency: 1, timeout: 30m}
 
@@ -258,6 +365,7 @@ hooks:
   - name: initialize-task
     on: task.available
     claim: {type: task, labels: {every: [action:initialize], count: 1}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/initialize.py
         output: schemas/initialize.json
@@ -269,6 +377,7 @@ hooks:
     on: task.available
     claim: {type: task, labels: {every: [action:correct]}}
     limits: {concurrency: 1}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/correct.py
         output: schemas/correction.json
@@ -278,17 +387,49 @@ hooks:
       - when: {status: waiting}
         transition: {status: open, unassign: true}
 
+  - name: escalate-report
+    on: task.entered
+    when: {status: blocked, labels: {every: [source:blocked-tasks, unblock], none: [manual]}}
+    run:
+      - script: scripts/escalate-report.py
+        output: schemas/resolution.json
+    outcomes:
+      - when: {action: needs_input}
+        ask: {from: question}
+      - when: {action: dismiss}
+        noop: true
+      - when: {action: blocked}
+        transition: {status: blocked, labels: {add: [manual]}}
+
+  - name: confirm-recovery
+    on: task.available
+    claim: {type: task, labels: {every: [action:confirm-recovery, unblock]}}
+    run:
+      - script: scripts/confirm-recovery.py
+        output: schemas/resolution.json
+    outcomes:
+      - when: {action: dismiss}
+        transition: {status: closed, unassign: true}
+      - when: {action: blocked}
+        transition: {status: blocked, unassign: true}
+
   - name: investigate
     on: task.available
     claim:
       type: task
       labels: {every: [action:investigate]}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
+      - script: scripts/prepare-investigation.py
+        output: schemas/investigation-context.json
       - agent: investigator
+        reuse_from: proposal
         output: schemas/investigation.json
       - script: scripts/resolve.py
         output: schemas/resolution.json
     outcomes:
+      - when: {action: recovering}
+        transition: {status: open, unassign: true, labels: {remove: [action:investigate, execution-failed], add: [action:confirm-recovery]}}
       - when: {action: scheduled}
         transition: {status: closed, unassign: true}
       - when: {action: fix}
@@ -302,13 +443,84 @@ hooks:
       - when: {action: blocked}
         transition: {status: blocked, unassign: true}
 
+  - name: research
+    on: task.available
+    claim: {type: task, labels: {every: [action:research]}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
+    run:
+      - agent: researcher
+        output: schemas/research.json
+    outcomes:
+      - when: {}
+        transition: {status: closed, unassign: true}
+
+  - name: assess
+    on: task.available
+    claim: {type: task, labels: {every: [action:assess]}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
+    run:
+      - script: scripts/plan-context.py
+        output: schemas/plan-context.json
+      - agent: plan-reviewer
+        output: schemas/assessment.json
+      - script: scripts/plan-decision.py
+        output: schemas/assessment.json
+    outcomes:
+      - when: {verdict: needs_input}
+        ask: {from: question}
+      - when: {verdict: approved}
+        transition: {status: closed, unassign: true}
+      - when: {verdict: approved_with_findings}
+        transition: {status: closed, unassign: true}
+      - when: {verdict: revise}
+        transition: {status: closed, unassign: true}
+
+  - name: judge-plan
+    on: task.available
+    claim: {type: task, labels: {every: [action:judge-plan]}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
+    run:
+      - script: scripts/plan-context.py
+        output: schemas/plan-context.json
+      - agent: plan-arbitrator
+        output: schemas/assessment.json
+      - script: scripts/plan-decision.py
+        output: schemas/assessment.json
+    outcomes:
+      - when: {verdict: needs_input}
+        ask: {from: question}
+      - when: {verdict: approved}
+        transition: {status: closed, unassign: true}
+      - when: {verdict: approved_with_findings}
+        transition: {status: closed, unassign: true}
+      - when: {verdict: revise}
+        transition: {status: closed, unassign: true}
+
+  - name: arbitrate
+    on: task.available
+    claim: {type: task, labels: {every: [action:arbitrate]}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
+    run:
+      - agent: arbitrator
+        output: schemas/arbitration.json
+      - script: scripts/arbitrate.py
+        output: schemas/arbitration-result.json
+    outcomes:
+      - when: {status: scheduled}
+        transition: {status: closed, unassign: true}
+      - when: {status: blocked}
+        transition: {status: blocked, unassign: true}
+
   - name: plan
     on: task.available
     claim:
       type: task
       labels: {every: [action:plan]}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - agent: planner
+        output: schemas/planning.json
+      - script: scripts/plan-result.py
         output: schemas/planning.json
     outcomes:
       - when: {action: implement}
@@ -323,11 +535,16 @@ hooks:
   - name: expand
     on: task.available
     claim: {type: task, labels: {every: [action:expand]}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/expand.py
         output: schemas/expand.json
     outcomes:
-      - when: {}
+      - when: {status: waiting}
+        transition: {status: open, unassign: true}
+      - when: {status: blocked}
+        transition: {status: blocked, unassign: true}
+      - when: {status: expanded}
         transition: {status: closed, unassign: true}
 
   - name: develop
@@ -335,11 +552,14 @@ hooks:
     claim:
       type: task
       labels: {every: [action:develop]}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/worktree.py
         output: schemas/worktree.json
       - agent: developer
         workspace: input
+        output: schemas/implementation.json
+      - script: scripts/delivery.py
         output: schemas/implementation.json
     outcomes:
       - when: {status: implemented}
@@ -355,17 +575,24 @@ hooks:
       type: task
       labels: {every: [action:review]}
     limits: {max_runs_per_task: 5}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/worktree.py
         output: schemas/worktree.json
       - agent: reviewer
         workspace: input
+        reuse_from: rejection
+        references: {findings.ticket: finding_tickets, resolved.ticket: finding_tickets}
+        output: schemas/review-input.json
+      - script: scripts/reviews.py
         output: schemas/review.json
     outcomes:
       - when: {verdict: approved}
         transition: {status: closed, unassign: true}
       - when: {verdict: changes_requested}
         transition: {status: closed, unassign: true}
+      - when: {verdict: repair}
+        transition: {status: open, unassign: true}
       - when: {verdict: needs_input}
         ask: {from: question}
       - when: {verdict: blocked}
@@ -374,6 +601,7 @@ hooks:
   - name: verify
     on: task.available
     claim: {type: task, labels: {every: [action:verify]}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/verify.py
         output: schemas/verify.json
@@ -400,6 +628,7 @@ hooks:
   - name: validate-integration
     on: task.available
     claim: {type: task, labels: {every: [action:validate]}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/validation.py
         output: schemas/validation-context.json
@@ -470,7 +699,57 @@ hooks:
         transition: {status: blocked}
 ```
 
+## Inventory and plan review
+
+The researcher records one observable transition per inventory ID, with its
+source, consumer, stimulus, expectation and a check. Planning associates each
+case with an inventory ID. Expansion checks coverage, justified exclusions,
+explicit dependency reasons and the contract graph before creating any unit.
+Low-risk single deliveries with at most three cases and no exclusions can
+proceed directly. Other plans require independent assessment. The reviewer
+sees prerequisites with four or more direct consumers for closer inspection.
+These thresholds guide review and never remove necessary dependencies.
+
+Expansion waits on Beads dependencies for each review and amendment.
+Reviewers receive the actual plan, research, reduced graph, prior findings
+and recorded answers. Each finding has a stable ID, destination unit, severity,
+justification and proposed check. The workflow retains unresolved findings by
+ID. A resolution requires evidence. The effective verdict follows severity.
+
+| Outcome | Next step |
+| --- | --- |
+| `approved` | Expand the validated graph. |
+| `approved_with_findings` | Add functional checks and implementation instructions to their units. Keep optional and optimization notes in the review. |
+| `revise` | Correct critical omissions or structural conflicts. For split plans merge only the named units and new prerequisites, then validate the whole graph. |
+| `needs_input` | Ask one outstanding human decision and resume the same assessment after the answer. |
+
+A second rejection goes to an independent plan arbitrator before another
+amendment. An arbitrator can resolve or reclassify objections with evidence,
+retain blockers or request input. Two revisions are allowed. A still-invalid
+graph or unresolved blocker at exhaustion cannot start development. Already
+expanded initiatives retain their units and history.
+
+The scheduler removes redundant edges after adding contract and write
+dependencies. It preserves declared contract sources for the developer.
+Integrated corrections follow the remaining paths even if an intermediate
+unit needs no correction.
+
 ## Development and review
+
+The planner maps each unit criterion to one or more observable scenarios,
+expected results and reproducible checks. Single-unit plans carry this
+matrix at the root. Split plans carry it on each subtask. Expansion checks
+the one-based criterion indices before creating any unit. Row IDs start at
+`C1` and remain stable across rounds. Older units get one case per criterion.
+
+Both agents receive the matrix and all earlier unit reviews, including
+commits, findings and evidence. Corrections add cases named `R<first round>.<index>`.
+Developers test related paths together. Reviewers assess every case in
+every round, grouping defects by cause and distinguishing initial failures,
+unresolved findings, regressions and earlier omissions. Late defects still
+count. The final review script blocks incomplete or inconsistent verdicts
+before verification can integrate code or create a development round.
+It checks coverage and consistency. The reviewer evaluates the evidence.
 
 The planner reads `parent.py`. It returns `implement` for one indivisible
 outcome or `split` for two or more. Each split unit has a `repo` relative to
@@ -527,14 +806,41 @@ a full SHA and at least one entry in `tests`. The reviewer uses `delivery_run`
 and `delivery_task` with `execution.py RUN_ID --task DEVELOPMENT_ID`. The
 [review contract](../workflows/default/schemas/review.json) requires the
 reviewed run and at least one finding for `changes_requested`.
+The [reviewer input](../workflows/default/schemas/review-input.json)
+reports `origin` as `regression`, `preexisting` or `unknown` with evidence.
+The script derives `discovery` (new or known) and `disposition` (open,
+unresolved or reopened) from actual Beads IDs. A new scenario can expose
+a regression on its first check. The legacy category then reads `initial`.
+The original stage output and the normalization record preserve the evidence.
+For legacy rejections caused by that category rule, the script can reproduce
+only `changes_requested` on the verified delivery. It cannot grant approval.
+
+The workflow stores assigned case IDs with the unit or round. A single
+defect can cover several failed cases using a list in `case_id`.
+Every failed case needs coverage and passing cases must stay out of findings.
+The validator rejects a second incomplete report. A stale delivery or
+changed commit blocks immediately.
 
 Verification checks delivery, review, repository, branches, SHA, HEAD and
 working tree cleanliness. Project tests run through agents and repository CI.
-Requested changes or a mismatched approval trigger three new
-tickets before verification closes. The new development ticket references
-`metadata.previous_review`. Five rounds without approval block verification
-for intervention, independently of technical retries. Only the latest
-approved verification releases dependents. Publication waits for every unit.
+A stale review blocks verification. Each actionable defect gets a passive
+`role:finding` child of the owning unit, keyed by its source ticket and
+ordinal. It records the case, original evidence, commit, severity, round
+and resolution criteria. Optional suggestions stay in the report. Finding
+tickets have no dispatch hook and stay open through development. Their
+state and the current batch identify work awaiting review. Developers
+report one piece of evidence per case and open ticket. Reviewers explicitly
+resolve each ticket with evidence or carry forward its ID. A recurrence
+can reopen the same closed ticket. The verification script applies the
+reviewer's decisions and checks the remaining set before integration.
+
+One correction batch per unit shares its worktree and commit. Independent
+units can run in parallel. From the second rejection an independent arbitrator
+can retain defects, dismiss unsupported requirements with reasons, add
+scenarios within the same unit or escalate a blocker. If every issue is
+dismissed a fresh review checks the same delivery. Arbitration cannot
+authorize integration. Five rounds without approval block verification
+independently of technical retries. Publication waits for every unit.
 
 ## Integrated validation
 
@@ -546,7 +852,7 @@ least one integration check and a passing verdict. Incomplete evidence or a
 technical obstacle blocks validation. The validator runs the commands. The
 workflow checks its report and the live Git state.
 
-Reproducible defects become correction requests on the original units. The
+Each reproducible defect gets a finding ticket. One correction request groups the defects for each owning unit. The
 same validation waits for their review and verification, then runs again on
 the entire delivery. Three unsuccessful correction cycles require intervention.
 A later correction reopens a completed validation. Publication and recovery

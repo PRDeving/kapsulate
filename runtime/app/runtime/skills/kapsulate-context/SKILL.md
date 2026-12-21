@@ -23,7 +23,11 @@ python3 /opt/kapsulate/app/runtime/skills/kapsulate-context/scripts/history.py -
 | Latest completed agent result | `results.py --agent NAME --latest` |
 | Field from a hook's latest result | `results.py --hook NAME --latest --field FIELD` |
 
-Before asking, run `task.py --questions` and `dependencies.py`. Check the
+Before asking, run `task.py --questions --root` and `dependencies.py`.
+The root query includes other repositories, sibling units and investigations.
+Use that history for context only. Check `task.py --questions` for local scope.
+If answers conflict or the target changed, explain the precise difference and
+request clarification. Never treat a free-text answer as an executable grant. Check the
 decision, target, constraints and options even when the wording differs.
 Use an applicable answer already given. For the same unresolved decision,
 copy the existing question text and options exactly into your question
@@ -35,6 +39,13 @@ Omit task IDs and phrasing. Use different keys for distinct decisions.
 The runtime links this task to that question and waits for one
 answer. Include the specific target in new questions. Never reuse consent
 for a different operation, branch, environment or revision.
+
+For a new question, check the original request for the user's language
+and goal, even if a generated subtask is written in another language.
+Use `task.py --task INITIATIVE_ID` when the task metadata lists an initiative.
+In `summary`, explain the decision in everyday language. Describe what
+the user will notice with each choice. Keep technical references needed
+to identify the exact target separate from this explanation.
 
 Read `close_reason` on closed questions. For a specific delivery, look up
 its run with `execution.py` and verify status and origin before relying on

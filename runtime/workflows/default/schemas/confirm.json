@@ -3,6 +3,7 @@
   "additionalProperties": false,
   "required": ["status", "cleanup"],
   "properties": {
+    "summary": {"type": "string", "minLength": 1},
     "status": {"enum": ["released", "stale"]},
     "cleanup": {"type": "string", "minLength": 1}
   }

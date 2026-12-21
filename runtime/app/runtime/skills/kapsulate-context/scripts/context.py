@@ -16,6 +16,7 @@ def main():
     parser.add_argument("--agent")
     parser.add_argument("--hook")
     parser.add_argument("--questions", action="store_true")
+    parser.add_argument("--root", action="store_true")
     parser.add_argument("--latest", action="store_true")
     parser.add_argument("--field")
     if mode == "execution":
@@ -25,6 +26,8 @@ def main():
     if not task:
         parser.error("Missing --task ID")
     if args.questions:
+        if args.root:
+            return list(beads.root_questions(beads.show(task)))
         return list(beads.decisions(beads.decision_scope(beads.show(task))))
     if mode == "task":
         return beads.show(task)

@@ -1,0 +1,13 @@
+{
+  "type": "object",
+  "required": [
+    "request",
+    "plan",
+    "research",
+    "answers",
+    "previous",
+    "dependencies",
+    "attempt",
+    "fanout"
+  ]
+}

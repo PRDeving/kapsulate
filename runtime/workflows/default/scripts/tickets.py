@@ -4,6 +4,7 @@ from graphlib import TopologicalSorter
 from pathlib import PurePosixPath
 
 import briefs
+import reviews
 from initiative import bd, check, command, records
 
 
@@ -17,6 +18,8 @@ def ordered_units(plan, title):
         items = [dict(key="main", title=plan.get("title") or title, description=plan["summary"],
                       repo=plan["repo"], depends_on=[],
                       acceptance_criteria=plan["acceptance_criteria"])]
+        if "acceptance_matrix" in plan:
+            items[0]["acceptance_matrix"] = plan["acceptance_matrix"]
     else:
         check(plan["action"] == "split", "Plan awaiting resolution")
         items = plan["subtasks"]
@@ -24,6 +27,8 @@ def ordered_units(plan, title):
     check(units and len(units) == len(items), "Duplicate keys or empty plan")
     providers = {}
     for key, item in units.items():
+        if "acceptance_matrix" in item:
+            reviews.cases(item)
         for contract in item.get("provides_contracts", []):
             check(contract not in providers, "Ambiguous contract provider: " + contract)
             providers[contract] = key
@@ -59,6 +64,10 @@ def ordered_units(plan, title):
                 seen.update(ancestors[dep])
                 seen.add(dep)
         earlier.append((key, paths))
+        # A dependency already reachable through another one needs no direct
+        # scheduling edge. Keep the original declarations for contract lookup.
+        inherited = set().union(*(ancestors[dep] for dep in graph[key]))
+        graph[key] = [dep for dep in graph[key] if dep not in inherited]
         ancestors[key] = seen
     return [(units[key], graph[key]) for key in order]
 
@@ -117,7 +126,8 @@ class Children:
         return child["id"]
 
 
-def create_round(unit, number, blockers, previous=None, *, correction=None, first_round=None):
+def create_round(unit, number, blockers, previous=None, *, correction=None, first_round=None,
+                 batch=(), additional_cases=(), reuse_delivery=None, instructions=""):
     info = unit["metadata"]
     if not info.get("description"):
         # Already planned units may predate native ticket descriptions.
@@ -127,6 +137,11 @@ def create_round(unit, number, blockers, previous=None, *, correction=None, firs
     tickets = Children(unit["id"])
     meta = dict(initiative=info["initiative"], repo=info["repo"], unit=unit["id"],
                 plan=info["plan"], round=number)
+    if batch:
+        meta["batch"] = list(batch)
+    if additional_cases:
+        meta["additional_cases"] = [dict(row, case_id=row.get("case_id", f"A{i}"))
+                                    for i, row in enumerate(additional_cases, 1)]
     if info.get("contract_sources"):
         meta["contract_sources"] = info["contract_sources"]
     if info.get("write_paths"):
@@ -134,6 +149,7 @@ def create_round(unit, number, blockers, previous=None, *, correction=None, firs
     title = f'{unit["title"]} (ronda {number})'
     if correction:
         meta.update(correction=correction["id"], first_round=first_round or number)
+        meta["correction_cases"] = reviews.correction_cases(correction, meta["first_round"])
         request = correction["description"] + "\n" + correction.get("acceptance_criteria", "")
         scope = (f"Correction requested in {correction['id']}\n{request}\n\n"
                  f"Unit context\n{info['description']}\n{acceptance(info['acceptance_criteria'])}")
@@ -141,10 +157,14 @@ def create_round(unit, number, blockers, previous=None, *, correction=None, firs
                     "Preserve the original criteria unless the correction explicitly changes them."]
         info = dict(info, description=scope, acceptance_criteria=criteria)
         title = "Correction · " + title
-    dev = tickets.add(f"develop-{number}", "action:develop", "Development · " + title,
-                      dict(meta, previous_review=previous) if previous else meta, blockers,
-                      brief=briefs.development(info, previous))
+    if instructions or batch:
+        info = dict(info, description=info["description"] + "\n\n" + instructions +
+                    ("\nCorrection batch · " + ", ".join(batch) if batch else ""))
+    dev = reuse_delivery or tickets.add(
+        f"develop-{number}", "action:develop", "Development · " + title,
+        dict(meta, previous_review=previous) if previous else meta, blockers,
+        brief=briefs.development(info, previous))
     review = tickets.add(f"review-{number}", "action:review", "Review · " + title,
-                         dict(meta, development=dev), [dev], brief=briefs.review(info, dev))
+                         dict(meta, development=dev), [dev, *blockers] if reuse_delivery else [dev], brief=briefs.review(info, dev))
     tickets.add(f"verify-{number}", "action:verify", "Verification · " + title,
                 dict(meta, development=dev, review=review), [review], brief=briefs.verification(info, dev, review))

@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.runtime import beads, tickets
+from app.runtime.store import Store
 
 
 class TicketActions(unittest.TestCase):
@@ -20,6 +21,25 @@ class TicketActions(unittest.TestCase):
                  "--non-interactive", "--prefix", "fixture", "--quiet", raw=True)
         self.addCleanup(beads.bd, "dolt", "stop", raw=True)
         self.assertEqual(beads.bd("where", raw=True).splitlines()[0], str(folder / "beads"))
+
+    def test_closed_tasks_retain_the_closing_summary_with_or_without_a_claim(self):
+        beads.setup()
+        store = Store(":memory:")
+        self.addCleanup(store.db.close)
+        for claimed in (True, False):
+            task = beads.bd("create", "--title", "Resolution", "--type", "task")["id"]
+            actor = "run-" + task
+            owner = actor if claimed else None
+            if claimed:
+                beads.bd("update", task, "--claim", actor=actor, raw=True)
+            result = dict(summary="Validated " + task, evidence="internal")
+            beads.apply(task, actor, dict(transition=dict(status="closed", unassign=True)), result, owner)
+            store.save(dict(run_id=actor, task=task, hook="check", status="completed", result=result))
+            store.ingest({}, beads.events(store.get("cursor", 0)))
+            store.reconcile({}, beads.bd("list", "--all", "--limit", 0), set())
+            view = store.get("board:" + task)
+            self.assertEqual(result["summary"], view["resolution"])
+            self.assertNotIn("internal", json.dumps(view))
 
     def test_correction_in_open_pr_reuses_closed_unit_and_publication(self):
         self.check_correction(published=True)

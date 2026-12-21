@@ -321,10 +321,10 @@ agents:
             "classify": dict(route="needs_input", responsibilities=[]),
             "operate": dict(status="needs_input", evidence=None),
             "investigate": dict(action="needs_input", fixes=[]),
-            "plan": dict(action="needs_input", repo=None, title="Plan", acceptance_criteria=[], subtasks=[]),
-            "develop": dict(status="needs_input", repo=".", tests=[], source_branch=None,
+            "plan": dict(action="needs_input", repo=None, title="Plan", exclusions=[], acceptance_criteria=[], acceptance_matrix=[], subtasks=[]),
+            "develop": dict(status="needs_input", repo=".", tests=[], evidence=[], source_branch=None,
                             target_branch=None, source_commit=None),
-            "review": dict(verdict="needs_input", repo=".", reviewed_commit="", reviewed_run="run", findings=[]),
+            "review": dict(verdict="needs_input", repo=".", reviewed_commit="", reviewed_run="run", findings=[], resolved=[], assessments=[]),
         }
         for name, result in examples.items():
             hook = self.engine.config["hooks"][name]
@@ -398,6 +398,9 @@ agents:
                 self.assertEqual(request["run_id"], env["BEADS_ACTOR"])
                 self.assertIn(task["title"], prompt)
                 self.assertIn("binary decision", prompt)
+                self.assertIn("original user's language", prompt)
+                self.assertIn("what each choice changes", prompt)
+                self.assertIn("how the answer will be used", prompt)
                 self.assertIn('"options":["Yes","No"]', prompt)
                 for command in ("bd create", "bd update ID --status", "bd delete", "--if-revision", "--dry-run"):
                     self.assertIn(command, prompt)
@@ -548,7 +551,7 @@ agents:
                     text.replace("runner: codex", "runner: other")]:
             yaml.write_text(bad)
             self.assertTrue(self.engine.reload())
-            self.assertEqual(len(self.engine.config["hooks"]), 20)
+            self.assertEqual(len(self.engine.config["hooks"]), 26)
         yaml.write_text(text)
         self.assertFalse(self.engine.reload())
 
@@ -585,7 +588,15 @@ agents:
         self.assertEqual(1, len(db.pending()))
         self.assertEqual("intake", db.pending()[0][1]["name"])
 
-    def test_capacity_is_shared_between_hooks_and_pauses_persist(self):
+    @patch("app.runtime.admission.available_percent", return_value=80)
+    def test_capacity_is_shared_between_hooks_and_pauses_persist(self, memory):
+        def warm_up(engine):
+            with patch("app.runtime.admission.time.monotonic", return_value=engine.admission.changed) as clock:
+                for _ in range(6):
+                    clock.return_value += 15
+                    engine.sample_capacity()
+
+        warm_up(self.engine)
         hook = self.engine.config["hooks"]["review"]
         for n in range(2):
             self.engine.store.save(dict(run_id=str(n), task=str(n), status="running",
@@ -593,11 +604,13 @@ agents:
         # Preparation consumes a script slot. The next stage needs a reviewer slot.
         self.assertFalse(self.engine.capacity(hook))
         stages = config.slots(hook["run"])
-        self.assertEqual([[None], ["reviewer"]], stages)
+        self.assertEqual([[None], ["reviewer"], [None]], stages)
         self.assertIn("Concurrency for reviewer", self.engine.room(stages[1], self.engine.store.runs()))
         self.engine.pause("runner:codex", True)
         after = Engine(self.home, self.home)
         self.addCleanup(after.store.db.close)
+        self.assertIn("ramping up", after.capacity(after.config["hooks"]["verify"]))
+        warm_up(after)
         self.assertIn("Pause", after.capacity(hook))
         self.assertIn("Pause", after.capacity(after.config["hooks"]["develop"]))
         self.assertFalse(after.capacity(after.config["hooks"]["verify"]))
@@ -647,7 +660,8 @@ agents:
         store.ingest({"log": {"on": "run.completed"}}, [row])
         self.assertEqual([], store.pending())
 
-    def test_composite_capacity_persists_and_releases_between_stages(self):
+    @patch("app.runtime.admission.available_percent", return_value=80)
+    def test_composite_capacity_persists_and_releases_between_stages(self, memory):
         agent = dict(name="p", agent="planner")
         action = {"sequence": [agent, dict(name="group", parallel=[dict(name="script", script="x"),
                                                                     dict(name="d", agent="developer")])]}
@@ -656,11 +670,15 @@ agents:
         self.assertEqual(config.slots({"transition": {}}), [[]])
         e = self.engine
         e.config["limits"]["concurrency"] = 2
+        with patch("app.runtime.admission.time.monotonic", return_value=e.admission.changed + 15):
+            e.sample_capacity()
         e.store.save(dict(run_id="r", task="x", hook="mixed", agents=["planner", "developer"],
                           slots=stages[0], stages=stages, status="running"))
         e.store.save(dict(run_id="s", task="y", hook="other", agents=[], slots=[None], status="running"))
         self.assertFalse(e.reserve_stage("r", 1))
-        self.assertFalse(e.capacity(e.config["hooks"]["plan"]))
+        self.assertEqual([], e.store.run("r")["slots"])
+        self.assertIn("Node concurrency", e.capacity(e.config["hooks"]["plan"]))
+        self.assertFalse(e.room(["planner"], e.store.runs()))
         e.store.save(dict(run_id="s", status="completed", hook="other"))
         self.assertTrue(e.reserve_stage("r", 1))
         self.assertIn("Global", e.capacity(e.config["hooks"]["review"]))
@@ -668,7 +686,7 @@ agents:
 
     def test_impossible_parallel_rejected(self):
         path = self.template / "workflow.yaml"
-        text = path.read_text().replace("run:\n      - agent: planner\n        output: schemas/planning.json", """run:
+        text = path.read_text().replace("run:\n      - agent: planner\n        output: schemas/planning.json\n      - script: scripts/plan-result.py\n        output: schemas/planning.json", """run:
       parallel:
         - {name: one, agent: planner, output: schemas/planning.json}
         - {name: two, agent: planner, output: schemas/planning.json}
@@ -724,7 +742,7 @@ agents:
                 title = args[args.index("--title") + 1]
                 self.assertLessEqual(len(title.encode()), 500)
                 self.assertEqual(title, expected)
-                self.assertIn(text + ("\n\nOptions\n- One\n- Two" if options else ""),
+                self.assertIn(text + ("\n\n- One\n- Two" if options else ""),
                               args[args.index("--description") + 1])
                 row = dict(title=title, status="closed", close_reason="Two")
                 if "--metadata" in args:
@@ -765,9 +783,10 @@ agents:
 
     def test_split_requires_nonempty_descriptions_and_criteria_per_unit(self):
         unit = dict(key="a", title="Search", repo=".", description="Filter by title",
-                    acceptance_criteria=["Only matching results appear"], write_paths=[], provides_contracts=[], requires_contracts=[], depends_on=[])
+                    acceptance_matrix=[dict(inventory_id="i", criterion=1, scenario="Search", expected="Match", check="Query")],
+                    dependency_reasons=[], acceptance_criteria=["Only matching results appear"], write_paths=[], provides_contracts=[], requires_contracts=[], depends_on=[])
         plan = dict(title="Search", action="split", repo=".", summary="Filter and sort",
-                    question=None, acceptance_criteria=["Results match the query"])
+                    question=None, exclusions=[], acceptance_matrix=[], acceptance_criteria=["Results match the query"])
         for update in ({}, {"description": " "}, {"acceptance_criteria": []}, {"acceptance_criteria": [" "]}):
             current = dict(unit, **update)
             if not update:
@@ -776,13 +795,15 @@ agents:
                 worker.check(self.template, "schemas/planning.json", dict(plan, subtasks=[unit, current]))
 
     def test_functional_constraints_enforced_after_runner(self):
-        plan = dict(title="Feature", action="implement", repo=".", question=None, summary="plan", subtasks=[],
-                    acceptance_criteria=["result"])
-        dev = dict(status="implemented", repo="app", summary="ok", tests=["pytest"], source_branch="x",
+        plan = dict(title="Feature", action="implement", repo=".", question=None, summary="plan", exclusions=[], subtasks=[],
+                    acceptance_criteria=["result"],
+                    acceptance_matrix=[dict(inventory_id="i", criterion=1, scenario="Run", expected="result", check="test")])
+        dev = dict(status="implemented", repo="app", summary="ok", evidence=[], tests=["pytest"], source_branch="x",
                    target_branch="main", source_commit="a"*40, question=None)
-        review = dict(verdict="approved", question=None, repo="app", summary="ok", findings=[],
+        review = dict(verdict="approved", question=None, repo="app", summary="ok", resolved=[], findings=[],
+                      assessments=[dict(case_id="C1", outcome="passed", evidence="test")],
                       reviewed_run="run-x", reviewed_commit="a"*40)
-        cases = [("planning", plan, [dict(repo=None), dict(repo="../app"), dict(action="split"),
+        cases = [("planning", plan, [dict(acceptance_matrix=[]), dict(repo=None), dict(repo="../app"), dict(action="split"),
                                      dict(action="needs_input", question="  ")]),
                  ("implementation", dev, [dict(source_commit=None), dict(source_branch=" "), dict(tests=[])]),
                  ("review", review, [dict(reviewed_commit=""), dict(verdict="changes_requested"),
@@ -844,6 +865,29 @@ agents:
         self.assertEqual(e.command({"command": "agents"})[worker.SPECIALIST]["model"], "sonnet")
         self.assertFalse(e.command({"command": "status"})["specialist_error"])
 
+    def test_ask_opens_with_context_and_keeps_the_decision_separate(self):
+        from app.runtime import beads
+        issue = dict(id="dev", title="Restore uploads", description="Internal work notes")
+        context = "An upload can stop when you lose the connection. We can resume it or start over."
+        for question, summary, expected in [
+                (dict(text="Resume uploads?", options=["Resume", "Start over"], decision_key="uploads:resume"),
+                 context, context + "\n\nResume uploads?\n\n- Resume\n- Start over"),
+                ("Which folder?", "The recovered files need a destination.",
+                 "The recovered files need a destination.\n\nWhich folder?"),
+                ("Which folder?", None, "Restore uploads\n\nWhich folder?")]:
+            with self.subTest(question=question), patch.object(beads, "show", return_value=issue), \
+                    patch.object(beads, "bd", side_effect=[[], [], {"id": "q"}, None]) as bd, \
+                    patch.object(beads, "update"):
+                beads.apply("dev", "r", {"ask": {"from": "choice"}}, dict(choice=question, summary=summary))
+                args = bd.call_args_list[2].args
+                self.assertEqual(expected + "\n\n@dev", args[args.index("--description") + 1])
+                self.assertEqual(question if isinstance(question, str) else question["text"],
+                                 args[args.index("--title") + 1])
+                if isinstance(question, dict):
+                    metadata = json.loads(args[args.index("--metadata") + 1])
+                    self.assertEqual(question["decision_key"], metadata["decision_key"])
+                    self.assertEqual(question["options"], metadata["question_options"])
+
     def test_sibling_questions_share_a_real_blocker_and_keep_unrelated_decisions_separate(self):
         from app.runtime import beads
         rows, links = [], []
@@ -860,7 +904,8 @@ agents:
 
         def ask(task, root, options):
             issue = dict(id=task, metadata=dict(initiative=root, repo="app"))
-            beads.ask(task, task, dict(text="Which target for BFF?", options=options), issue=issue)
+            beads.ask(task, task, dict(text="Which target for BFF?", options=options), issue=issue,
+                      summary=f"Different explanation for {task}")
 
         with patch.object(beads, "bd", bd), patch.object(beads, "show", return_value={}):
             ask("a", "root", ["A", "B"])

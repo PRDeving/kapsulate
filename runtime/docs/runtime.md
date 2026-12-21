@@ -291,6 +291,64 @@ the dispatcher.
    while capacity remains.
 6. Report activity and deadlines. A failed cycle reports unknown activity.
 
+### Node admission
+
+The [dispatcher](../app/runtime/engine.py) checks [node capacity](../app/runtime/admission.py)
+before new runs and between pipeline stages. The configured global, hook,
+monitor and agent limits still apply. The node starts with one slot and adds
+at most one slot every 15 seconds. A lower target takes effect immediately.
+Run `kapsulate-runtime status --json` to see the current limit, reason,
+available memory percentage and storage samples under `admission`.
+
+| Guest MemAvailable / MemTotal | Target slots |
+| --- | --- |
+| Above 25% | Configured global limit |
+| 15% through 25% | Half the global limit, rounded down, minimum one |
+| Below 15% | Zero |
+| Missing or invalid sample | One |
+
+The dispatcher also samples free space and available inodes on the runtime
+data volume (`storage.scratch`) and on `/tmp` (`storage.tmp`). The lowest
+target applies. An unreadable filesystem sample suspends new work.
+
+| Resource | Half capacity, minimum one | Zero slots |
+| --- | --- | --- |
+| Runtime data volume | Below 1024 MiB | Below 512 MiB |
+| `/tmp` | Below 128 MiB | Below 64 MiB |
+| Free inodes on either filesystem, when reported | Below 1024 | Below 256 |
+
+Saved claims awaiting launch renew their leases and recheck admission,
+pauses and the first agent's concurrency limit before starting. They do
+not occupy stage slots needed by live workers.
+
+A pipeline waiting between stages counts as one slot for new runs. It
+releases its previous stage's slots so other pipelines can progress.
+Parallel stages wait for their entire group to fit. Their existing wall-clock
+timeouts continue to apply. Pressure alone never terminates running work.
+Internal transitions, result collection, claim renewal and recovery checks
+continue even with zero slots.
+
+Heartbeat errors from two distinct running attempts within 60 seconds
+suspend new work. The dispatcher resumes at one slot after two successful
+Beads reconciliations at least 15 seconds apart, subject to resource pressure.
+Another heartbeat error or failed cycle restarts the health check. This
+controls admission only. Failed tickets retain their usual recovery policy.
+
+### Temporary storage
+
+The dispatcher and each Herdr worker get separate private directories under
+`$KAPSULATE_DATA/runtime/scratch` on the guest data volume. The dispatcher
+can still publish results when the guest's RAM-backed `/tmp` fills up.
+Stages in the same worker share `TMPDIR`, `TMP`, `TEMP` and private caches
+for Go builds and modules, npm, pip, uv and XDG applications. Parallel
+workers and retries get fresh directories.
+
+Use `mktemp -d` or `$TMPDIR` for disposable files. Explicit paths such as
+`/tmp` and `/dev/shm` still use guest memory. Keep durable outputs in the
+workspace. The worker removes its temporary files on exit. On startup and
+every minute, the dispatcher removes abandoned job directories. Each live
+worker holds a directory lock across dispatcher restarts.
+
 ### Journal and reconciliation
 
 The daemon enables the [Beads journal](https://github.com/gastownhall/beads/blob/v1.4.0/cmd/bd/events.go)
@@ -406,10 +464,26 @@ flowchart TD
 `manage()` reconciles persisted state against Herdr and Beads. If a starting
 attempt lacks a task ID, it looks up the run's assignment and verifies ownership.
 It waits for healthy live terminals, collects existing results and records
-`interrupted` for a finished terminal without output.
+`runtime_restarted` when the boot ID changed or `worker_interrupted` for
+a missing worker. A failed renewal records `heartbeat_failed`. Confirmed
+ownership loss leaves the newer reservation untouched.
+
+For a claimed hook with `recovery`, these interruptions retain the same run
+and reservation. A separate budget allows three checks with delays of 30,
+120 and 300 seconds plus up to five seconds of jitter. Capacity and pauses
+apply. Each check receives validated stage results in `recovery.stages`.
+A hook with `interruptions_only: true` only checks these infrastructure
+failures. A real deadline, cancellation or invalid output does not activate it.
+
+The runtime stores resumed worker attempts in `resume-N/`. It verifies
+ownership, eligibility and the original task and pipeline before dispatch.
+A pending resume waits for its first agent to have capacity before opening
+a preparation terminal. A superseded claim becomes stale. Unverified effects and exhausted attempts
+block the ticket for investigation. The original task, review round and
+iteration count are preserved.
 
 On failure a hook with `recovery` runs a `RUN_ID-check` terminal. It can return
-`already_completed`, `safe_to_retry` or `needs_intervention`. A saved
+`already_completed`, `safe_to_retry`, `resume_partial` or `needs_intervention`. A saved
 `delivering` state permits delivery to resume. Interrupted ticket mutations
 require inspection. Pending replies resume from `reply_status`.
 
@@ -435,7 +509,7 @@ has its own reconciliation.
   blocks and unassigns a still-owned task with `execution-failed`. Ownership
   or revision conflicts can leave it `stale` to preserve newer decisions.
 
-Before retrying a waiting run, the engine checks ownership and uses
+Before retrying a waiting provider failure, the engine checks ownership and uses
 `bd reclaim --id ID --assignee RUN_ID --older-than 0s`. A final failure with
 a previous claim requires a blocked unassigned task for retry. Conversations
 with `request_id` require a new message. Unclaimed monitors keep their schedule.
@@ -591,6 +665,7 @@ Use `kapsulate-runtime` inside the node. Queries support `--json`.
 | `send [--json]` | Read stdin and return a task or conversation receipt |
 | `prompt --request-id ID [--require-workflow] [--require-hooks]` | Route stdin using a stable conversation ID and optional constraints |
 | `explain TASK_ID` | Show task, label validity, readiness and matching claim hooks |
+| `recover RUN_ID --revision REV` | Adopt a legacy interrupted execution with an unchanged blocked ticket and retained checkpoints |
 | `cancel RUN_ID`, `retry RUN_ID` | Cancel or request a checked retry |
 | `run AGENT --task TASK_ID --output SCHEMA` | Launch with an explicit or system agent contract |
 

@@ -38,6 +38,7 @@ def context(task):
         tip = proof.get("integrated_commit", proof["source_commit"])
         projects[name].git("merge-base", "--is-ancestor", tip, repos[name]["commit"])
         scope.append(dict(id=key, prerequisites=info.get("prerequisites", []), title=unit["title"], repo=name, write_paths=info.get("write_paths", []),
+                          approved_files=sorted(info.get("file_grants", {})),
                           provides=info.get("provides_contracts", []), requires=info.get("requires_contracts", [])))
     trees = list(repos.values())
     return dict(initiative=root, cwd=trees[0]["cwd"], writable_dirs=[r["cwd"] for r in trees[1:]],
@@ -66,8 +67,12 @@ def finish(task, report):
     if report["verdict"] != "changes_requested":
         return result
     units = {u["id"]: u for u in snapshot["units"]}
-    fixes = {item["unit"]: item for item in report["fixes"]}
-    if (not fixes or len(fixes) != len(report["fixes"]) or not fixes.keys() <= set(units)
+    fixes = {}
+    for item in report["fixes"]:
+        group = fixes.setdefault(item["unit"], [])
+        if item not in group:
+            group.append(item)
+    if (not fixes or not fixes.keys() <= set(units)
             or not report["checks"] or any(heads.get(c["repo"]) != c["commit"] for c in report["checks"])):
         return dict(result, summary="Missing evidence, stale revisions or unknown correction target")
     prior = records(task).get("validate-integration", {}).get("result", {})
@@ -78,21 +83,27 @@ def finish(task, report):
     evidence = "\n".join(f"{c['repo']} @ {c['commit']} · {c['command']} ({c['exit_code']})\n{c['evidence']}"
                          for c in report["checks"])
     # Follow the plan order. On retry, existing tickets and blocker edges survive.
-    requests = {}
+    requests, barriers = {}, {}
     for unit in units:
+        # Project the graph onto just the units being corrected. A skipped
+        # intermediate unit must not release a downstream correction early.
+        barriers[unit] = set()
+        for parent in units[unit].get("prerequisites", []):
+            barriers[unit].update({parent} if parent in fixes else barriers[parent])
         if unit not in fixes:
             continue
-        fix = fixes[unit]
+        group = fixes[unit]
         deps = []
-        for parent in units[unit].get("prerequisites", []):
-            if parent in fixes:
-                # The request first reopens its unit. Both must finish before
-                # correcting a dependent consumer, including across repositories.
-                deps.extend([requests[parent], parent])
-        request = requests[unit] = Children(unit).add("integration-" + key, "action:correct",
-                                     "Integrated validation · " + fix["title"],
-                                     dict(initiative=snapshot["initiative"], unit=unit, validation=task), deps,
-                                     brief=(fix["description"] + "\n\n" + evidence, fix["acceptance_criteria"]))
+        for parent in sorted(barriers[unit]):
+            # Wait for both the reopening request and the corrected unit.
+            deps.extend([requests[parent], parent])
+        details = "\n\n".join(f["title"] + "\n" + f["description"] for f in group)
+        criteria = [line for f in group for line in f["acceptance_criteria"]]
+        request = requests[unit] = Children(unit).add(
+            "integration-" + key, "action:correct", "Integrated validation · " + group[0]["title"],
+            dict(initiative=snapshot["initiative"], unit=unit, validation=task,
+                 defects=group, detected_commit=heads[units[unit]["repo"]]), deps,
+            brief=(details + "\n\n" + evidence, criteria))
         current = bd("show", task)[0]
         if not any(d["id"] == request and d["dependency_type"] == "blocks"
                    for d in current.get("dependencies", [])):
@@ -129,4 +140,7 @@ def validated(publication, heads):
 
 if __name__ == "__main__":
     data = json.load(sys.stdin)
-    print(json.dumps(context(data["task"]["id"])))
+    snapshot = context(data["task"]["id"])
+    if data.get("resume"):
+        check(snapshot["repositories"] == data["resume"]["repositories"], "Validation target changed")
+    print(json.dumps(snapshot))

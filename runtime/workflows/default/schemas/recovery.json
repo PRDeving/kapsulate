@@ -10,9 +10,12 @@
       "enum": [
         "already_completed",
         "safe_to_retry",
+        "resume_partial",
         "needs_intervention"
       ]
     },
+    "resume": {"type": "object"},
+    "reason": {"type": "string"},
     "result": {
       "type": [
         "object",

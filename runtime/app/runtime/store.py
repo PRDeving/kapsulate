@@ -131,10 +131,10 @@ class Store:
                 self.db.execute("INSERT OR IGNORE INTO pending VALUES (?,?)",
                                 (key, json.dumps(dict(name=name, event=event, kind=kind, queued=time.time()))))
 
-    def replicate_task(self, identity, issue, seq, hooks, semantic_events=(), *, reconciled=False):
+    def replicate_task(self, identity, issue, seq, hooks, semantic_events=(), *, reconciled=False, closing_run=None):
         key = "board:" + identity
         before = self.get(key, {})
-        after = task_view(issue, before, reconciled) if issue else {}
+        after = task_view(issue, before, reconciled, closing_run) if issue else {}
         patches = task_changes(before, after)
         if after != before:
             if after:
@@ -170,7 +170,10 @@ class Store:
                     if kind == "task.entered":
                         self.notices.task_event(event, row["seq"])
                 issue = {} if row["op"] == "delete" else row.get("issue") or previous
-                self.replicate_task(row["issue_id"], issue, cursor, hooks, changes)
+                closing_run = None
+                if issue.get("status") == "closed" and previous.get("status") != "closed" and row.get("actor"):
+                    closing_run = self.run(row["actor"])
+                self.replicate_task(row["issue_id"], issue, cursor, hooks, changes, closing_run=closing_run)
                 self.put(key, issue)
             self.put("cursor", cursor)
 

@@ -12,6 +12,34 @@ agents:
     skills: []
     limits: {concurrency: 1, timeout: 30m}
 
+  researcher:
+    runner: codex
+    model: gpt-6.2-sol
+    prompt: agents/researcher.md
+    skills: []
+    limits: {concurrency: 1, timeout: 30m}
+
+  plan-arbitrator:
+    runner: codex
+    model: gpt-6.2-sol
+    prompt: agents/plan-arbitrator.md
+    skills: []
+    limits: {concurrency: 1, timeout: 30m}
+
+  plan-reviewer:
+    runner: codex
+    model: gpt-6.2-sol
+    prompt: agents/plan-reviewer.md
+    skills: []
+    limits: {concurrency: 1, timeout: 30m}
+
+  arbitrator:
+    runner: codex
+    model: gpt-6.2-sol
+    prompt: agents/arbitrator.md
+    skills: []
+    limits: {concurrency: 1, timeout: 30m}
+
   planner:
     runner: codex
     model: gpt-6.2-sol
@@ -44,6 +72,7 @@ hooks:
   - name: initialize-task
     on: task.available
     claim: {type: task, labels: {every: [action:initialize], count: 1}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/initialize.py
         output: schemas/initialize.json
@@ -55,6 +84,7 @@ hooks:
     on: task.available
     claim: {type: task, labels: {every: [action:correct]}}
     limits: {concurrency: 1}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/correct.py
         output: schemas/correction.json
@@ -64,17 +94,49 @@ hooks:
       - when: {status: waiting}
         transition: {status: open, unassign: true}
 
+  - name: escalate-report
+    on: task.entered
+    when: {status: blocked, labels: {every: [source:blocked-tasks, unblock], none: [manual]}}
+    run:
+      - script: scripts/escalate-report.py
+        output: schemas/resolution.json
+    outcomes:
+      - when: {action: needs_input}
+        ask: {from: question}
+      - when: {action: dismiss}
+        noop: true
+      - when: {action: blocked}
+        transition: {status: blocked, labels: {add: [manual]}}
+
+  - name: confirm-recovery
+    on: task.available
+    claim: {type: task, labels: {every: [action:confirm-recovery, unblock]}}
+    run:
+      - script: scripts/confirm-recovery.py
+        output: schemas/resolution.json
+    outcomes:
+      - when: {action: dismiss}
+        transition: {status: closed, unassign: true}
+      - when: {action: blocked}
+        transition: {status: blocked, unassign: true}
+
   - name: investigate
     on: task.available
     claim:
       type: task
       labels: {every: [action:investigate]}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
+      - script: scripts/prepare-investigation.py
+        output: schemas/investigation-context.json
       - agent: investigator
+        reuse_from: proposal
         output: schemas/investigation.json
       - script: scripts/resolve.py
         output: schemas/resolution.json
     outcomes:
+      - when: {action: recovering}
+        transition: {status: open, unassign: true, labels: {remove: [action:investigate, execution-failed], add: [action:confirm-recovery]}}
       - when: {action: scheduled}
         transition: {status: closed, unassign: true}
       - when: {action: fix}
@@ -88,13 +150,84 @@ hooks:
       - when: {action: blocked}
         transition: {status: blocked, unassign: true}
 
+  - name: research
+    on: task.available
+    claim: {type: task, labels: {every: [action:research]}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
+    run:
+      - agent: researcher
+        output: schemas/research.json
+    outcomes:
+      - when: {}
+        transition: {status: closed, unassign: true}
+
+  - name: assess
+    on: task.available
+    claim: {type: task, labels: {every: [action:assess]}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
+    run:
+      - script: scripts/plan-context.py
+        output: schemas/plan-context.json
+      - agent: plan-reviewer
+        output: schemas/assessment.json
+      - script: scripts/plan-decision.py
+        output: schemas/assessment.json
+    outcomes:
+      - when: {verdict: needs_input}
+        ask: {from: question}
+      - when: {verdict: approved}
+        transition: {status: closed, unassign: true}
+      - when: {verdict: approved_with_findings}
+        transition: {status: closed, unassign: true}
+      - when: {verdict: revise}
+        transition: {status: closed, unassign: true}
+
+  - name: judge-plan
+    on: task.available
+    claim: {type: task, labels: {every: [action:judge-plan]}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
+    run:
+      - script: scripts/plan-context.py
+        output: schemas/plan-context.json
+      - agent: plan-arbitrator
+        output: schemas/assessment.json
+      - script: scripts/plan-decision.py
+        output: schemas/assessment.json
+    outcomes:
+      - when: {verdict: needs_input}
+        ask: {from: question}
+      - when: {verdict: approved}
+        transition: {status: closed, unassign: true}
+      - when: {verdict: approved_with_findings}
+        transition: {status: closed, unassign: true}
+      - when: {verdict: revise}
+        transition: {status: closed, unassign: true}
+
+  - name: arbitrate
+    on: task.available
+    claim: {type: task, labels: {every: [action:arbitrate]}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
+    run:
+      - agent: arbitrator
+        output: schemas/arbitration.json
+      - script: scripts/arbitrate.py
+        output: schemas/arbitration-result.json
+    outcomes:
+      - when: {status: scheduled}
+        transition: {status: closed, unassign: true}
+      - when: {status: blocked}
+        transition: {status: blocked, unassign: true}
+
   - name: plan
     on: task.available
     claim:
       type: task
       labels: {every: [action:plan]}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - agent: planner
+        output: schemas/planning.json
+      - script: scripts/plan-result.py
         output: schemas/planning.json
     outcomes:
       - when: {action: implement}
@@ -109,11 +242,16 @@ hooks:
   - name: expand
     on: task.available
     claim: {type: task, labels: {every: [action:expand]}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/expand.py
         output: schemas/expand.json
     outcomes:
-      - when: {}
+      - when: {status: waiting}
+        transition: {status: open, unassign: true}
+      - when: {status: blocked}
+        transition: {status: blocked, unassign: true}
+      - when: {status: expanded}
         transition: {status: closed, unassign: true}
 
   - name: develop
@@ -121,11 +259,14 @@ hooks:
     claim:
       type: task
       labels: {every: [action:develop]}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/worktree.py
         output: schemas/worktree.json
       - agent: developer
         workspace: input
+        output: schemas/implementation.json
+      - script: scripts/delivery.py
         output: schemas/implementation.json
     outcomes:
       - when: {status: implemented}
@@ -141,17 +282,24 @@ hooks:
       type: task
       labels: {every: [action:review]}
     limits: {max_runs_per_task: 5}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/worktree.py
         output: schemas/worktree.json
       - agent: reviewer
         workspace: input
+        reuse_from: rejection
+        references: {findings.ticket: finding_tickets, resolved.ticket: finding_tickets}
+        output: schemas/review-input.json
+      - script: scripts/reviews.py
         output: schemas/review.json
     outcomes:
       - when: {verdict: approved}
         transition: {status: closed, unassign: true}
       - when: {verdict: changes_requested}
         transition: {status: closed, unassign: true}
+      - when: {verdict: repair}
+        transition: {status: open, unassign: true}
       - when: {verdict: needs_input}
         ask: {from: question}
       - when: {verdict: blocked}
@@ -160,6 +308,7 @@ hooks:
   - name: verify
     on: task.available
     claim: {type: task, labels: {every: [action:verify]}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/verify.py
         output: schemas/verify.json
@@ -186,6 +335,7 @@ hooks:
   - name: validate-integration
     on: task.available
     claim: {type: task, labels: {every: [action:validate]}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
       - script: scripts/validation.py
         output: schemas/validation-context.json

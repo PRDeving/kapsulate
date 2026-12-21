@@ -254,7 +254,16 @@ def check_run(hook, root, agents, monitor, system):
         if "workspace" in step:
             require(step["workspace"] == "input" and "agent" in step and index and "script" in steps[index-1],
                     "workspace: input requires a script immediately before the agent")
-        check_action({k: v for k, v in step.items() if k != "workspace"}, root, agents, monitor=monitor)
+        if "reuse_from" in step or "references" in step:
+            require("agent" in step and index and "script" in steps[index-1],
+                    "Agent input bindings require a preceding script")
+            require(isinstance(step.get("reuse_from", "_"), str) and step.get("reuse_from", "_"),
+                    "Expected a prepared result field")
+            refs = step.get("references", {})
+            require(isinstance(refs, dict) and all(isinstance(k, str) and k.count(".") == 1
+                    and isinstance(v, str) and v for k, v in refs.items()), "Invalid reference bindings")
+        check_action({k: v for k, v in step.items() if k not in ("workspace", "reuse_from", "references")},
+                     root, agents, monitor=monitor)
     require(hook.get("output", steps[-1]["output"]) == steps[-1]["output"], "The output must match the final step")
     hook["output"] = steps[-1]["output"]
 
@@ -346,7 +355,11 @@ def load(root, *, monitor=False, global_limit=6, system=False):
             hooks[name] = h
             continue
         if "recovery" in h:
-            fields(h["recovery"], "script output", ["script", "output"])
+            fields(h["recovery"], "script output interruptions_only", ["script", "output"])
+            if "interruptions_only" in h["recovery"]:
+                require(h["recovery"].pop("interruptions_only") is True and "claim" in h,
+                        "Interrupt recovery requires a claimed task")
+                h["interruptions_only"] = True
             check_action(h["recovery"], root, agents)
         when = h.get("when", {})
         fields(when, "labels type priority status from to agent hook")

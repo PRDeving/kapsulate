@@ -136,20 +136,25 @@ class InitiativeTest(unittest.TestCase):
         self.assertEqual(len(children), 3)
         self.assertEqual(children[-1]["metadata"]["review"], "2")
 
-    def test_rejected_last_round_blocks_without_creating_tickets(self):
+    @patch.object(verify, "records", return_value={"review": {"result": dict(
+        verdict="changes_requested", reviewed_commit="a"*40)}})
+    def test_rejected_last_round_blocks_without_creating_tickets(self, records):
         with patch.object(verify, "integrate"), patch.object(verify, "approved", return_value=(project("api"), "a"*40, False)), \
-                patch.object(verify, "bd", return_value=[dict(metadata={"round": verify.MAX_ROUNDS})]), \
-                patch.object(verify, "create_round") as create:
+                patch.object(verify, "bd", return_value=[dict(metadata=dict(round=verify.MAX_ROUNDS, review="r", unit="u"))]), \
+                patch.object(verify.arbitrate, "schedule") as create:
             self.assertEqual(verify.verify("v")["status"], "blocked")
             create.assert_not_called()
 
-    def test_review_retries_keep_the_correction_and_its_own_round_limit(self):
+    @patch.object(verify, "records", return_value={"review": {"result": dict(
+        verdict="changes_requested", reviewed_commit="a"*40)}})
+    def test_review_retries_keep_the_correction_and_its_own_round_limit(self, records):
         meta = dict(unit="u", review="review", correction="change", round=6, first_round=6)
         change = dict(id="change", description="Show current size")
         unit = dict(id="u", title="Editor", metadata=dict(initiative="root", repo="ui", plan="plan",
                     description="Size input", acceptance_criteria=["Allow automatic size"]))
         with patch.object(verify, "integrate"), patch.object(verify, "approved", return_value=(project("ui"), "a"*40, False)), \
-                patch.object(verify, "bd", side_effect=[[dict(metadata=meta)], [unit], [change]]), \
+                patch.object(verify, "bd", side_effect=[[dict(metadata=meta)], []]), \
+                patch.object(verify.arbitrate, "bd", side_effect=[[unit], [change]]), \
                 patch.object(tickets, "Children") as children:
             self.assertEqual("corrections", verify.verify("check")["status"])
         calls = children.return_value.add.call_args_list
@@ -161,8 +166,24 @@ class InitiativeTest(unittest.TestCase):
             self.assertIn("Show current size", call.kwargs["brief"][0])
             self.assertIn("Allow automatic size", call.kwargs["brief"][0])
 
+    @patch.object(verify, "records", return_value={"review": {"result": dict(
+        verdict="approved", reviewed_commit="a"*40)}})
+    def test_unit_resolution_uses_the_accepted_round(self, history):
+        checks = [dict(id=str(i), labels=["action:verify"], metadata=dict(round=i, review="r", unit="u"), status="closed")
+                  for i in (2, 1)]
+        with patch.object(verify, "integrate", return_value="b"*40), \
+                patch.object(verify, "approved", return_value=(project("api"), "a"*40, True)), \
+                patch.object(verify, "bd", return_value=[checks[0]]):
+            proof = verify.verify("2")
+        with patch.object(complete, "bd", side_effect=[[dict(labels=["role:unit"])], checks]), \
+                patch.object(complete, "records", return_value={"verify": {"result": proof}}) as records:
+            result = complete.complete("u")
+        records.assert_called_once_with("2")
+        self.assertIn("b"*40, result["summary"])
+        self.assertEqual("accepted", result["status"])
+
     def test_manual_close_without_verified_last_round_cannot_accept_unit(self):
-        checks = [dict(id=str(i), labels=["action:verify"], metadata={"round": i}, status="closed")
+        checks = [dict(id=str(i), labels=["action:verify"], metadata=dict(round=i, review="r", unit="u"), status="closed")
                   for i in (2, 1)]
         with patch.object(complete, "bd", side_effect=[[dict(labels=["role:unit"])], checks]), \
                 patch.object(complete, "records", return_value={}) as records:

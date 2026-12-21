@@ -3,10 +3,13 @@
   "additionalProperties": false,
   "required": ["action", "summary", "question", "fixes"],
   "properties": {
-    "action": {"type": "string", "enum": ["fix", "dismiss", "needs_input", "blocked"]},
+    "action": {"type": "string", "enum": ["retry", "resume", "repair_review", "reverify", "apply_decision", "fix", "dismiss", "needs_input", "blocked"]},
     "summary": {"type": "string", "pattern": "\\S"},
     "question": {
       "anyOf": [
+        {"type": "object", "additionalProperties": false, "required": ["write_files"], "properties": {"write_files": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "\\S"}}}},
+        {"type": "object", "additionalProperties": false, "properties": {"wait_for_task": {"type": "string", "pattern": "\\S"}}, "required": ["wait_for_task"]},
+        {"type": "object", "additionalProperties": false, "properties": {"kind": {"type": "string", "enum": ["select_repository", "select_implementation", "amend_plan", "amend_contract", "authorize_operation", "clarification"]}, "target": {"type": "string", "pattern": "\\S"}, "text": {"type": "string", "pattern": "\\S"}, "options": {"type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": true, "items": {"type": "string", "maxLength": 80, "pattern": "\\S"}}}, "required": ["kind", "target", "text", "options"]},
         {
           "type": "object", "additionalProperties": false, "required": ["text", "options"],
           "properties": {

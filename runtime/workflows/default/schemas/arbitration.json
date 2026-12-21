@@ -1,0 +1,81 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "correct",
+        "replan",
+        "escalate"
+      ]
+    },
+    "summary": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "retain",
+              "dismiss"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "ticket",
+          "decision",
+          "reason"
+        ]
+      },
+      "minItems": 0
+    },
+    "cases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scenario": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "expected": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "check": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "scenario",
+          "expected",
+          "check"
+        ]
+      },
+      "minItems": 0
+    }
+  },
+  "required": [
+    "action",
+    "summary",
+    "decisions",
+    "cases"
+  ]
+}

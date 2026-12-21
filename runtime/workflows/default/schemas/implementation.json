@@ -36,6 +36,7 @@
         "null"
       ]
     },
+    "evidence": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"id": {"type": "string", "pattern": "\\S"}, "result": {"type": "string", "pattern": "\\S"}}, "required": ["id", "result"]}},
     "tests": {
       "type": "array",
       "items": {
@@ -45,6 +46,30 @@
     },
     "question": {
       "anyOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["write_files"],
+          "properties": {"write_files": {"type": "array", "minItems": 1, "uniqueItems": true,
+            "items": {"type": "string", "pattern": "\\S"}}}
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["text", "options", "decision_key", "write_files", "decision"],
+          "properties": {
+            "decision": {
+              "type": "object", "additionalProperties": false,
+              "properties": {
+                "kind": {"type": "string", "enum": ["extend_write_scope"]},
+                "unit": {"type": "string"}, "repo": {"type": "string"},
+                "initiative": {"type": "string"}, "plan": {"type": "string"},
+                "resources": {"type": "array", "items": {"type": "string"}}
+              },
+              "required": ["kind", "unit", "repo", "initiative", "plan", "resources"]
+            },
+            "write_files": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "\\S"}},
+            "text": {"type": "string", "pattern": "\\S"},
+            "options": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "string", "maxLength": 80}},
+            "decision_key": {"type": "string", "pattern": "^files:[0-9a-f]{64}$"}
+          }
+        },
         {
           "type": "object", "additionalProperties": false, "required": ["text", "options"],
           "properties": {
@@ -78,6 +103,7 @@
     "source_branch",
     "target_branch",
     "source_commit",
+    "evidence",
     "tests",
     "question"
   ],

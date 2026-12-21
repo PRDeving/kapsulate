@@ -56,3 +56,14 @@ and the client adapter both require orders-api. They can then work in
 parallel against its approved fixtures. If implementation depends on the
 other unit beyond that contract, also declare depends_on. Never add a
 placeholder contract task when the existing interface remains unchanged.
+
+## Acceptance matrix
+
+List each distinct behavior to verify before assigning work. For criterion
+1, a row could use scenario "permission revoked on an open stream", expected
+"no further protected events reach the client", check "revoke access during
+the stream and send another event". Include applicable success, failure,
+boundary, lifecycle and compatibility paths from the request and existing
+contract. Several rows may reference one criterion. Avoid catch-all rows.
+If one unit would cover several independent surfaces, split them and plan
+disjoint tests so their reviews can run concurrently.

@@ -17,6 +17,7 @@ with patch.object(sys, "path", [str(FLOW / "scripts"), *sys.path]):
 
 def unit(key, repo, provides=(), requires=()):
     return dict(key=key, repo=repo, provides_contracts=list(provides), requires_contracts=list(requires),
+                dependency_reasons=[], acceptance_matrix=[dict(inventory_id="i", criterion=1, scenario="Order", expected="Compatible", check="e2e")],
                 title=key, description=key, write_paths=[key], acceptance_criteria=["Compatible"], depends_on=[])
 
 
@@ -30,7 +31,7 @@ def report(heads):
 class ContractTests(unittest.TestCase):
     def test_consumers_share_one_prerequisite_even_across_repositories(self):
         plan = dict(title="Orders", action="split", repo=None, summary="Feature", question=None,
-                    acceptance_criteria=["Compatible"], subtasks=[
+                    acceptance_criteria=["Compatible"], exclusions=[], acceptance_matrix=[], subtasks=[
                         unit("server", "app", requires=["api"]), unit("ui", "web", requires=["api"]),
                         unit("docs", "app"), unit("interface", "app", provides=["api"])])
         worker.check(FLOW, "schemas/planning.json", plan)
@@ -66,7 +67,7 @@ class ContractTests(unittest.TestCase):
 class ValidationTests(unittest.TestCase):
     def setUp(self):
         self.heads = {"app": "a"*40, "web": "b"*40}
-        self.snapshot = dict(initiative="root", units=[dict(id="provider"), dict(id="client", prerequisites=["provider"])],
+        self.snapshot = dict(initiative="root", units=[dict(id="provider", repo="app"), dict(id="client", repo="web", prerequisites=["provider"])],
                              repositories=[dict(repo=k, commit=v) for k, v in self.heads.items()])
         self.report = report(self.heads)
 
@@ -83,6 +84,11 @@ class ValidationTests(unittest.TestCase):
     def test_route_failures_to_the_original_units_in_contract_order_then_revalidate(self):
         fixes = [dict(unit=u, title="Fix", description="API mismatch", acceptance_criteria=["Pass e2e"])
                  for u in ("client", "provider")]
+        # A reduced edge must still order fixes when the intermediate unit is unchanged.
+        self.snapshot["units"].insert(1, dict(id="bridge", repo="app", prerequisites=["provider"]))
+        self.snapshot["units"][-1]["prerequisites"] = ["bridge"]
+        fixes.append(dict(fixes[0], title="Second defect", description="Missing cleanup",
+                          acceptance_criteria=["Cleanup runs"]))
         failed = dict(self.report, verdict="changes_requested", fixes=fixes)
         failed["checks"][-1].update(exit_code=1, evidence="HTTP 400")
         worker.check(FLOW, "schemas/validation-report.json", failed)
@@ -115,6 +121,8 @@ class ValidationTests(unittest.TestCase):
                 self.assertEqual(result["status"], "corrections")
                 self.assertEqual(result["corrections"], ["fix-provider", "fix-client"])
             self.assertEqual(len(edges), 2)
+            self.assertEqual([fixes[0], fixes[2]], children["client"][0]["metadata"]["defects"])
+            self.assertEqual(self.heads["web"], children["client"][0]["metadata"]["detected_commit"])
             self.assertEqual(validation.finish("gate", report(self.heads))["status"], "passed")
             history.return_value = {"validate-integration": {"result": {"attempt": validation.MAX_CORRECTIONS}}}
             self.assertEqual(validation.finish("gate", failed)["status"], "blocked")

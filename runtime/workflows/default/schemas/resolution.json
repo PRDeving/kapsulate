@@ -3,11 +3,12 @@
   "additionalProperties": false,
   "required": ["action", "summary", "question", "fixes"],
   "properties": {
-    "action": {"type": "string", "enum": ["scheduled", "fix", "dismiss", "needs_input", "blocked"]},
+    "action": {"type": "string", "enum": ["recovering", "scheduled", "fix", "dismiss", "needs_input", "blocked"]},
     "correction": {"type": "string", "minLength": 1},
     "summary": {"type": "string", "pattern": "\\S"},
     "question": {
       "anyOf": [
+        {"type": "object", "additionalProperties": false, "required": ["text", "options", "decision_key", "decision"], "properties": {"decision": {"type": "object"}, "text": {"type": "string", "pattern": "\\S"}, "options": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "string", "maxLength": 80}}, "decision_key": {"type": "string", "pattern": "^[a-z]+:[0-9a-f]{64}$"}}},
         {
           "type": "object", "additionalProperties": false, "required": ["text", "options"],
           "properties": {

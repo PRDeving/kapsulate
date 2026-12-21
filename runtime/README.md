@@ -104,8 +104,9 @@ pending deliveries and unpaused reactions keep the VM awake.
 with their cursor or state in SQLite. Herdr workers record starts and results
 including parallel steps. `seq` uses `AUTOINCREMENT` and `sqlite_sequence`
 retains the high-water mark after the queue empties. The [journal](../protocol/README.md#journal-replication)
-replicates task descriptions, acceptance criteria, comments and subsequent
-patches. Internal agent fields and terminal logs stay out.
+replicates task descriptions, acceptance criteria, comments, closure reasons
+and the [closing run's summary](docs/workflow.md#output-contract). Other
+result fields and terminal logs stay out of the task view.
 
 The [sender](app/runtime/outbox.py) sends up to 100 events and 128 KiB per
 batch. Deletion requires a valid host signature, node, batch reference and

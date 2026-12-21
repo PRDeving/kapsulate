@@ -149,7 +149,7 @@ def claim(selector, owner, candidates):
     return show(rows[0]["id"]) if rows else None
 
 
-def update(task, transition, owner=None):
+def update(task, transition, owner=None, *, actor=None, assign=None):
     assignee = task.get("assignee", "")
     if owner and (assignee != owner or task["status"] != "in_progress"):
         raise Stale(task["id"])
@@ -160,6 +160,8 @@ def update(task, transition, owner=None):
     if "defer" in transition:
         until = datetime.now(timezone.utc) + timedelta(seconds=seconds(transition["defer"]))
         args.extend(["--defer", until.isoformat(timespec="seconds")])
+    if assign:
+        args.extend(["--assignee", assign])
     if transition.get("unassign"):
         args.extend(["--assignee", ""])
     before = set(task.get("labels", []))
@@ -173,7 +175,7 @@ def update(task, transition, owner=None):
         # bd 1.4 requires a field mutation for CAS, even on a labels-only change.
         if "status" not in transition and not transition.get("unassign"):
             args.extend(["--status", task["status"]])
-        bd(*args, actor=owner or "kapsulate-runtime", raw=True)
+        bd(*args, actor=owner or actor or "kapsulate-runtime", raw=True)
 
 
 def acceptance_args(item):
@@ -262,6 +264,51 @@ def decision_scope(task):
     return [root, meta.get("repo")]
 
 
+def root_questions(task):
+    """Read-only context. Inclusion here does not grant consent across scopes."""
+    rows = {r["id"]: r for r in bd("list", "--all", "--limit", 0) or []}
+    rows[task["id"]] = task
+
+    def root(key):
+        seen = set()
+        while key in rows and key not in seen:
+            seen.add(key)
+            row = rows[key]
+            meta = row.get("metadata") or {}
+            scope = (meta.get("kapsulate_origin") or {}).get("scope") or {}
+            parent = (meta.get("blocked_task") or meta.get("initiative") or meta.get("split_parent")
+                      or row.get("parent") or next((d["depends_on_id"] for d in row.get("dependencies", [])
+                                                  if d.get("type") == "parent-child"), None)
+                      or (scope.get("task") if scope.get("hook") == "investigate" else None))
+            if not parent or parent == key:
+                break
+            key = parent
+        return key
+
+    origin = root(task["id"])
+    related = {key for key in rows if root(key) == origin}
+    owners, grants = {}, {}
+    for key in related:
+        row = rows[key]
+        for dep in row.get("dependencies") or []:
+            if dep.get("type", dep.get("dependency_type")) == "blocks":
+                owners.setdefault(dep.get("depends_on_id", dep.get("id")), []).append(key)
+        for name, question in (row.get("metadata") or {}).get("file_grants", {}).items():
+            grants.setdefault(question, []).append(name)
+    for key, row in rows.items():
+        if row.get("issue_type") != "question":
+            continue
+        meta = row.get("metadata") or {}
+        scope = meta.get("decision_scope") or [None, None]
+        if key not in owners and scope[0] not in related:
+            continue
+        yield dict(id=key, text=meta.get("question_text") or row["title"], status=row["status"],
+                   options=meta.get("question_options", []), decision_key=meta.get("decision_key"),
+                   answer=row.get("close_reason") if row["status"] == "closed" else None,
+                   created_at=row.get("created_at"), scope=scope, tasks=sorted(owners.get(key, [])),
+                   decision=meta.get("decision"), applied_files=sorted(grants.get(key, [])))
+
+
 def legacy_decisions():
     # Earlier releases recorded only a blocking edge. Resolve the original
     # requester from that edge rather than guessing from the question title.
@@ -291,12 +338,12 @@ def decisions(scope):
         if row["status"] == "closed" and not (row.get("close_reason") or "").strip():
             continue
         yield dict(id=row["id"], text=fields.get("question_text") or row["title"],
-                   decision_key=fields.get("decision_key"),
+                   decision_key=fields.get("decision_key"), decision=fields.get("decision"),
                    options=fields.get("question_options", []), answer=row.get("close_reason")
                    if row["status"] == "closed" else None)
 
 
-def ask(task, run_id, question, *, issue=None):
+def ask(task, run_id, question, *, issue=None, summary=None):
     text = question if isinstance(question, str) else question["text"]
     require(text.strip(), "Empty question")
     marker = "question:" + run_id
@@ -304,6 +351,9 @@ def ask(task, run_id, question, *, issue=None):
     options = [] if isinstance(question, str) else question.get("options", [])
     scope = decision_scope(issue) if issue else None
     key = question.get("decision_key") if isinstance(question, dict) else None
+    decision = question.get("decision") if isinstance(question, dict) else None
+    if isinstance(decision, dict) and decision.get("kind") == "extend_write_scope":
+        scope = [decision.get("initiative"), decision.get("repo")]
     if not rows and scope:
         # The engine serializes outcome delivery. Recheck even if both agents
         # started before the first question appeared in the context query.
@@ -312,15 +362,24 @@ def ask(task, run_id, question, *, issue=None):
             # may share a pending question, never silently reuse old consent.
             exact = candidate["text"].strip() == text.strip() and candidate["options"] == options
             same_key = key and candidate["decision_key"] == key
-            if (same_key and not candidate["answer"]) or (exact and candidate["decision_key"] == key):
+            if decision != candidate.get("decision"):
+                continue
+            if (same_key and not candidate["answer"] and not decision) or (exact and candidate["decision_key"] == key):
                 rows = [candidate]
                 break
     if not rows:
-        description = f"A decision is needed to continue {task}.\n\n{text}"
+        # Explain the decision without making the explanation part of its identity.
+        context = summary.strip() if isinstance(summary, str) else ""
+        if not context or context == text.strip():
+            context = (issue or {}).get("title", "").strip()
+        description = f"{context}\n\n{text}" if context and context != text.strip() else text
         if options:
-            description += "\n\nOptions\n" + "\n".join("- " + option for option in options)
+            description += "\n\n" + "\n".join("- " + option for option in options)
+        description += f"\n\n@{task}"
         title = short_title(text)
         fields = {"decision_scope": scope} if scope else {}
+        if decision:
+            fields["decision"] = decision
         if key:
             fields["decision_key"] = key
         if title != text:
@@ -334,6 +393,31 @@ def ask(task, run_id, question, *, issue=None):
     if not issue or not any(dep["id"] == rows[0]["id"] and dep.get("dependency_type") == "blocks"
                             for dep in issue.get("dependencies", [])):
         bd("dep", "add", task, rows[0]["id"], raw=True)
+    elif rows[0].get("answer") or rows[0].get("status") == "closed":
+        return rows[0]["id"]
+
+
+def progress(task, result):
+    """Ignore journal noise while retaining changes to evidence and dependencies."""
+    def stable(value):
+        if isinstance(value, dict):
+            return {k: stable(v) for k, v in value.items() if k not in
+                    {"run_id", "reviewed_run", "timestamp", "updated_at", "created_at", "comments", "summary"}}
+        if isinstance(value, list):
+            return [stable(v) for v in value]
+        return value
+
+    deps = sorted((d["id"], d.get("status"), d.get("dependency_type")) for d in task.get("dependencies", []))
+    state = [task.get("metadata"), sorted(task.get("labels", [])), task.get("description"),
+             task.get("acceptance_criteria"), deps, answers(task), result]
+    return hashlib.sha256(json.dumps(stable(state), sort_keys=True).encode()).hexdigest()
+
+
+def repeating(records, run, stamp):
+    prior = [r.get("progress") for r in records if r.get("hook") == run["hook"]
+             and r.get("status") == "completed" and r["run_id"] != run["run_id"]]
+    return bool(prior and (prior[-1] == stamp or
+                len(prior) >= 3 and prior[-3] == prior[-1] and prior[-2] == stamp))
 
 
 def create_tasks(options, result, run, *, parent=None):
@@ -432,7 +516,11 @@ def apply(task_id, run_id, action, result, owner=None, guard=None, run=None):
             apply(task_id, run_id, step, result, owner, run=run)
         return ids
     elif "ask" in action:
-        ask(task_id, run_id, result[action["ask"]["from"]], issue=task)
+        consumed = ask(task_id, run_id, result[action["ask"]["from"]], issue=task, summary=result.get("summary"))
+        if consumed:
+            add_comment(task_id, "Automatic retry stopped. Already answered by " + consumed, run_id, raw=True)
+            labels = ["manual"] if "source:blocked-tasks" in task.get("labels", []) else []
+            return update(show(task_id), dict(status="blocked", unassign=True, labels=dict(add=labels)), owner)
         update(show(task_id), {"status": "open", "unassign": True}, owner)
     elif "create_subtasks" in action:
         options = action["create_subtasks"]
@@ -443,4 +531,9 @@ def apply(task_id, run_id, action, result, owner=None, guard=None, run=None):
             return split_request(task, run_id, result["responsibilities"])
         return split(task_id, run_id, result[options["from"]], options)
     else:
-        update(task, action["transition"], owner)
+        # A parent can close without a claim. Identify its closing run in the journal too.
+        transition = action["transition"]
+        if not owner and transition.get("status") == "closed":
+            update(task, transition, actor=run_id)
+        else:
+            update(task, transition, owner)

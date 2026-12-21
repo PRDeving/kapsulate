@@ -21,8 +21,8 @@ requirements and all shared boundaries. Missing tools, unsafe commands,
 unavailable dependencies or inconclusive results mean blocked. Never skip
 a required check to obtain a pass.
 
-For reproducible defects return changes_requested with one consolidated
-fix per affected unit ID, including reproduction steps, expected behavior
+For reproducible defects return changes_requested with one separate
+fix per defect and its affected unit ID, including reproduction steps, expected behavior
 and regression criteria. Respect write scopes and contract ownership. Use
 blocked when no existing unit can safely own a fix. Return fixes=[] unless
 requesting changes. Report the overall result and cross-unit evidence in

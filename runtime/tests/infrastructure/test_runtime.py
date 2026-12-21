@@ -19,7 +19,8 @@ prompt = sys.stdin.read()
 assert "--model" in sys.argv and "kapsulate" in prompt.lower()
 task = os.environ.get("KAPSULATE_TASK_ID")
 agent = os.environ["KAPSULATE_AGENT"]
-skills = {"validator": "kapsulate-context", "investigator": "kapsulate-context", "planner": "task-splitting", "developer": "development", "reviewer": "code-review",
+skills = {"researcher": "kapsulate-context", "plan-reviewer": "kapsulate-context", "plan-arbitrator": "kapsulate-context",
+          "arbitrator": "kapsulate-context", "validator": "kapsulate-context", "investigator": "kapsulate-context", "planner": "task-splitting", "developer": "development", "reviewer": "code-review",
           "workflow-specialist": "workflow-management", "operations": "kapsulate-context"}
 if agent not in ("task-classifier", "ticket-assistant"):
     assert "name: kapsulate-context" in prompt and "name: " + skills[agent] in prompt
@@ -54,7 +55,10 @@ if agent == "task-classifier":
     elif data["title"] == "Automate":
         if not data["answers"]:
             assert "binary decision" in prompt
-            result.update(route="needs_input", question=dict(text="What should I automate?",
+            assert "what each choice changes" in prompt
+            result.update(route="needs_input",
+                          summary="A monitor checks regularly. A hook runs when something happens.",
+                          question=dict(text="What should I automate?",
                           options=["Configure a monitor", "Configure a hook"]))
         else:
             assert data["answers"] == [dict(question="What should I automate?", answer="Configure a monitor")]
@@ -95,17 +99,51 @@ elif agent == "investigator":
                               acceptance_criteria=["The blocker is resolved"]),
                          dict(key="cleanup", title="Fix cleanup", description="Fix /data/workflow/scripts/cleanup.py",
                               acceptance_criteria=["Cleanup handles base merges"])])
+elif agent == "arbitrator":
+    result = dict(action="correct", summary="Fix blocker", cases=[],
+                  decisions=[dict(ticket=f, decision="retain", reason="Still missing") for f in row["metadata"]["batch"]])
+elif agent == "researcher":
+    result = dict(risk="low", summary="File", inventory=[
+        dict(id="file", source="request", consumer="test", stimulus="Read", expected="File", check="test -s result")])
+elif agent in ("plan-reviewer", "plan-arbitrator"):
+    result = dict(verdict="approved", summary="Checked", findings=[], resolved=[], question=None)
+    if (Path.home() / "audit").exists():
+        assert "dependencies" in prompt and "inventory" in prompt
+        finding = dict(id="P1", unit="a", severity="structural", inventory_id="file",
+                       detail="Read the first byte", expected="Nonempty", check="test -s result",
+                       justification="Check before delivery")
+        if agent == "plan-arbitrator":
+            finding["severity"] = "functional"
+        result.update(verdict="revise", findings=[finding])
 elif agent == "planner":
+    matrix = [dict(inventory_id="file", criterion=1, scenario="Delivery", expected="File exists", check="test -s result")]
     result = dict(title="Write result", repo=".", summary="Create the result file", action="implement", question=None,
-                  acceptance_criteria=["has file"], subtasks=[])
+                  exclusions=[], acceptance_criteria=["has file"], acceptance_matrix=matrix, subtasks=[])
+    if (Path.home() / "scope").exists():
+        result.update(action="split", acceptance_matrix=[], subtasks=[
+            dict(key=k, repo=".", title=k, description="Scope " + k, acceptance_criteria=["Check " + k],
+                 dependency_reasons=[], acceptance_matrix=matrix, write_paths=[k], provides_contracts=[],
+                 requires_contracts=[], depends_on=[]) for k in ("first", "other")])
+    if (Path.home() / "audit").exists():
+        units = [dict(key=k, repo=".", title=k, description="Scope " + k, acceptance_criteria=["Check " + k],
+                      dependency_reasons=[], acceptance_matrix=matrix, write_paths=[], provides_contracts=[],
+                      requires_contracts=[], depends_on=[]) for k in ("a", "b")]
+        if row["metadata"].get("targets"):
+            assert row["metadata"]["targets"] == ["a"]
+            units[0]["description"] = "Amended A"
+            result.update(action="amend", subtasks=units[:1], acceptance_matrix=[])
+        else:
+            result.update(action="split", subtasks=units, acceptance_matrix=[])
     if (Path.home() / "split").exists():
         rows = json.loads(subprocess.check_output(["bd", "comments", task, "--json"]))
         if not any('"action": "needs_input"' in c["text"] for c in rows):
-            result.update(action="needs_input", question="Which repository?")
+            assert "how the answer will be used" in prompt
+            result.update(action="needs_input", acceptance_matrix=[], question="Which repository?",
+                          summary="Several projects are available. Your answer tells us where to make the changes.")
         else:
-            result.update(action="split", subtasks=[
-                dict(key="a", repo=".", title="First", description="Scope A", acceptance_criteria=["Check A"], write_paths=[], provides_contracts=[], requires_contracts=[], depends_on=[]),
-                dict(key="b", repo=".", title="Second", description="Scope B", acceptance_criteria=["Check B"], write_paths=[], provides_contracts=[], requires_contracts=[], depends_on=[])])
+            result.update(action="split", acceptance_matrix=[], subtasks=[
+                dict(key="a", repo=".", title="First", description="Scope A", acceptance_criteria=["Check A"], dependency_reasons=[], acceptance_matrix=matrix, write_paths=[], provides_contracts=[], requires_contracts=[], depends_on=[]),
+                dict(key="b", repo=".", title="Second", description="Scope B", acceptance_criteria=["Check B"], dependency_reasons=[], acceptance_matrix=matrix, write_paths=[], provides_contracts=[], requires_contracts=[], depends_on=[])])
 elif agent == "validator":
     prepared = json.JSONDecoder().raw_decode(prompt.split("Prepared workspace: ")[-1])[0]
     tree, = prepared["repositories"]
@@ -124,19 +162,36 @@ elif agent == "validator":
                       fixes=[dict(unit=prepared["units"][0]["id"], title="Fix contents",
                                   description="Write fixed", acceptance_criteria=["result contains fixed"])])
 elif agent == "developer":
+    prepared = json.JSONDecoder().raw_decode(prompt.split("Prepared workspace: ")[-1])[0]
+    ids = [c["case_id"] for c in prepared["acceptance_matrix"]]
+    ids.extend(f["id"] for f in prepared["finding_tickets"] if f["status"] != "closed")
     branch = git("branch", "--show-current")
     tree = Path.cwd()
     assert tree.parent == Path.home() / "worktrees" / branch.split("/")[1]
-    assert branch.startswith("initiative/")
-    (tree/"result").write_text(task if (Path.home() / "split").exists() else "ok")
+    filename = "result"
+    if (Path.home() / "scope").exists():
+        assert branch.startswith("unit/")
+        if prepared["write_paths"] == ["other"]:
+            filename = "other"
+        elif not prepared["approved_files"]:
+            result = dict(repo=".", summary="One more file is needed.", status="needs_input",
+                          question=dict(write_files=["result"]), evidence=[], source_branch=None,
+                          target_branch=None, source_commit=None, tests=[])
+            Path(sys.argv[sys.argv.index("--output-last-message")+1]).write_text(json.dumps(result))
+            sys.exit(0)
+        else:
+            assert prepared["approved_files"] == ["result"]
+    else:
+        assert branch.startswith("initiative/")
+    (tree/filename).write_text(task if any((Path.home() / m).exists() for m in ("split", "arbitrate")) else "ok")
     if "Write fixed" in prompt:
         assert not (Path.home() / "pr.json").exists()
         assert not git("ls-remote", "origin", "refs/heads/" + branch)
         (tree/"result").write_text("fixed")
-    git("-C", str(tree), "add", "result")
+    git("-C", str(tree), "add", filename)
     git("-C", str(tree), "commit", "-m", "Development")
     result = dict(repo=".", summary="Development", status="implemented", question=None,
-                  source_branch=branch, target_branch="main", source_commit=git("rev-parse",branch),tests=["ok"])
+                  evidence=[dict(id=i, result="OK") for i in ids], source_branch=branch, target_branch="main", source_commit=git("rev-parse",branch),tests=["ok"])
 else:
     prepared = json.JSONDecoder().raw_decode(prompt.split("Prepared workspace: ")[-1])[0]
     scripts = Path(next(line.removeprefix("Context scripts: ") for line in prompt.splitlines()
@@ -149,10 +204,30 @@ else:
     git("diff", "origin/" + prepared["target_branch"] + "...HEAD")
     result = dict(repo=".", summary="Review", reviewed_commit=git("rev-parse","HEAD"),
                   reviewed_run=prepared["delivery_run"],
+                  assessments=[dict(case_id=c["case_id"], outcome="passed", evidence="test -s result")
+                               for c in prepared["acceptance_matrix"]],
+                  resolved=[dict(ticket=f["id"], evidence="Checked") for f in prepared["finding_tickets"]
+                            if f["status"] != "closed"],
                   verdict="approved", findings=[], question=None)
+    assert len(prepared["review_history"]) == row["metadata"]["round"] - 1
+    if (Path.home() / "scope").exists() and prepared["write_paths"] == ["first"]:
+        assert prepared["approved_files"] == ["result"]
+        if "review_repair" not in prepared:
+            result["assessments"] = []
+        else:
+            assert prepared["review_repair"]["reviewed_commit"] == result["reviewed_commit"]
+    if (Path.home() / "arbitrate").exists() and row["metadata"]["round"] == 2:
+        ref = result.pop("resolved")[0]["ticket"]
+        result["assessments"][0]["outcome"] = "failed"
+        result.update(verdict="changes_requested", resolved=[],
+                      findings=[dict(case_id="C1", origin="unknown", detail="Missing validation", ticket=ref,
+                                     severity="major", resolution="Validate", justification="Still invalid")])
     if (Path.home() / "correction").exists():
         (Path.home() / "correction").unlink()
-        result.update(verdict="changes_requested", findings=["Missing validation"])
+        result["assessments"][0]["outcome"] = "failed"
+        result.update(verdict="changes_requested",
+                      findings=[dict(case_id="C1", origin="unknown", detail="Missing validation", ticket=None,
+                                     severity="major", resolution="Validate", justification="Invalid output")])
 assert Path(sys.argv[0]).name == "codex"
 assert sys.argv[sys.argv.index("--model")+1] == ("gpt-6-luna" if agent == "task-classifier" else "gpt-6.2-sol")
 Path(sys.argv[sys.argv.index("--output-last-message")+1]).write_text(json.dumps(result))
@@ -395,6 +470,8 @@ exit 1
         self.assertEqual("open", self.cli("explain", question["id"])["task"]["status"])
         row, = db.execute("SELECT value FROM settings WHERE key=?", ("board:" + question["id"],)).fetchone()
         published = json.loads(row)
+        self.assertTrue(published["description"].startswith(
+            "A monitor checks regularly. A hook runs when something happens.\n\nWhat should I automate?"))
         self.assertEqual(["Configure a monitor", "Configure a hook"], published["question_options"])
         message = f"/kapsulate-answer @{question['id']} {published['question_version']} 1"
         receipt = json.loads(subprocess.check_output(
@@ -497,12 +574,43 @@ exit 1
         run, = [r for r in self.cli("runs") if r["agent"] == "task-classifier"]
         self.assertEqual((run["runner"], run["model"]), ("codex", "gpt-6-luna"))
 
+    def test_plan_arbitration_enriches_only_affected_unit(self):
+        (self.root / "home/audit").touch()
+        self.cli("pause", "--hook", "develop")
+        task = self.call("bd", "create", "--type", "task", "--title", "Audit", "--silent")
+        self.wait_for(lambda: any(r["hook"] == "expand" and r["status"] == "completed"
+                                 and r["result"]["status"] == "expanded" for r in self.cli("runs")))
+        units = {c["metadata"]["key"]: c["metadata"] for c in json.loads(
+            self.call("bd", "children", task, "--json")) if "role:unit" in c["labels"]}
+        self.assertIn("Amended A", units["a"]["description"])
+        self.assertEqual("Read the first byte", units["a"]["acceptance_matrix"][-1]["scenario"].split("] ")[-1])
+        self.assertEqual("Scope b", units["b"]["description"])
+        self.assertEqual(1, len(units["b"]["acceptance_matrix"]))
+        hooks = [r["hook"] for r in self.cli("runs")]
+        self.assertEqual((2, 2, 1), tuple(hooks.count(h) for h in ("plan", "assess", "judge-plan")))
+
+    def test_scoped_delivery_repairs_review_on_the_same_commit(self):
+        (self.root / "home/scope").touch()
+        task = self.call("bd", "create", "--type", "task", "--title", "Scoped delivery", "--silent")
+        question, = self.wait_for(lambda: json.loads(self.call("bd", "list", "--type", "question", "--json")))
+        self.assertIn("result", question["description"])
+        self.call("bd", "close", question["id"], "--reason", "Allow these files for this unit")
+        self.assertEqual(len(self.check_pulls()["reported_tasks"]), 1)
+        self.wait_for(lambda: self.cli("explain", task)["task"]["status"] == "closed")
+        runs = self.cli("runs")
+        reviews = [r for r in runs if r["hook"] == "review"]
+        repair, = [r for r in reviews if r["result"]["verdict"] == "repair"]
+        approved, = [r for r in reviews if r["task"] == repair["task"] and r["result"]["verdict"] == "approved"]
+        self.assertEqual(repair["result"]["reviewed_commit"], approved["result"]["reviewed_commit"])
+        self.assertEqual(2, sum(r["hook"] == "develop" and r["result"]["status"] == "implemented" for r in runs))
+
     def test_question_and_split(self):
         (self.root / "home/split").touch()
         (self.root / "home/correction").touch()
         task = self.call("bd", "create", "--type", "task", "--title", "Split", "--silent")
         questions = self.wait_for(lambda: json.loads(self.call("bd", "list", "--type", "question", "--json")))
-        self.assertIn("Which repository?", questions[0]["description"])
+        self.assertTrue(questions[0]["description"].startswith(
+            "Several projects are available. Your answer tells us where to make the changes.\n\nWhich repository?"))
         self.assertTrue(questions[0]["acceptance_criteria"].strip())
         self.assertIn("question", questions[0]["labels"])
         self.assertIn("awaiting-human", questions[0]["labels"])
@@ -526,6 +634,10 @@ exit 1
         phases = []
         for name, rounds in [("First", 2), ("Second", 1)]:
             tickets = json.loads(self.call("bd", "children", by_title[name], "--json"))
+            findings = [t for t in tickets if "role:finding" in t["labels"]]
+            self.assertEqual(len(findings), rounds - 1)
+            self.assertTrue(all(f["status"] == "closed" for f in findings))
+            tickets = [t for t in tickets if t not in findings]
             self.assertEqual(len(tickets), 3 * rounds)
             for number in range(1, rounds + 1):
                 group = {c["labels"][0]: c for c in tickets if c["metadata"]["round"] == number}
@@ -634,6 +746,58 @@ hooks:
         self.assertEqual(run["error"]["type"], "invalid_output")
         self.assertEqual(json.loads(self.cli("logs", run["run_id"])["result.json"])["error"], run["error"])
 
+    def test_interrupted_claim_survives_restart_without_a_second_round(self):
+        workflow = self.root / "workflow"
+        (workflow / "value.json").write_text('{"type":"object","required":["ok"]}')
+        (workflow / "workflow.yaml").write_text("""agents: {}
+hooks:
+  - name: research
+    on: task.available
+    claim: {type: task, labels: {every: [test], count: 1}}
+    recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
+    run:
+      - {script: interrupt.py, output: value.json}
+      - {script: finish.py, output: value.json}
+    outcomes:
+      - when: {}
+        transition: {status: closed, unassign: true}
+""")
+        script = workflow / "interrupt.py"
+        script.write_text("""#!/usr/bin/env python3
+import json, os, sys, time
+from pathlib import Path
+run = json.load(sys.stdin)["run_id"]
+state = Path(os.environ["KAPSULATE_DATA"]) / "runtime"
+scratch = Path(os.environ["TMPDIR"])
+assert scratch.parent == state / "scratch"
+assert Path(os.environ["GOCACHE"]).parent == scratch
+(state / ("scratch-" + run)).write_text(str(scratch))
+if "-resume-" not in run:
+    folder = state / run
+    (folder / "heartbeat-error.json").write_text("{}")
+    time.sleep(120)
+print(json.dumps({"ok": True}))
+""")
+        script.chmod(0o755)
+        script = workflow / "finish.py"
+        script.write_text('#!/usr/bin/env python3\nimport json, sys\nprint(json.dumps(json.load(sys.stdin)["input"]))\n')
+        script.chmod(0o755)
+        self.assertTrue(self.cli("reload")["loaded"])
+        task = self.call("bd", "create", "--title", "Interrupt", "--type", "task", "-l", "test", "--silent")
+        self.wait_for(lambda: any(r["status"] == "waiting" for r in self.cli("runs")))
+        run, = self.cli("runs")
+        self.assertEqual(self.cli("explain", task)["task"]["assignee"], run["run_id"])
+        self.assertEqual(run["interruption"], "heartbeat_failed")
+        self.cli("restart")
+        self.wait_for(lambda: self.cli("explain", task)["task"]["status"] == "closed")
+        result, = self.cli("runs")
+        self.assertEqual((result["run_id"], result["resumes"], result["attempt"]), (run["run_id"], 1, 1))
+        self.assertEqual(result["result"], {"ok": True})
+        state = self.root / "runtime"
+        paths = [Path((state / ("scratch-" + run["run_id"] + suffix)).read_text()) for suffix in ("", "-resume-1")]
+        self.assertNotEqual(*paths)
+        self.wait_for(lambda: not any(path.exists() for path in paths))
+
     def test_recover_after_publication_before_output(self):
         script = self.root / "workflow/scripts/publish.py"
         script.write_text(script.read_text().replace("    print(json.dumps(result))",
@@ -658,6 +822,21 @@ hooks:
         self.assertEqual(1, sum(r["hook"] == "correct-unit" for r in runs))
         self.assertEqual(1, sum(r["hook"] == "publish" for r in runs))
         self.assertEqual("fixed", self.call("git", "show", "initiative/" + task + ":result"))
+
+    def test_arbitration_retains_one_finding_across_three_rounds(self):
+        for name in ("arbitrate", "correction"):
+            (self.root / "home" / name).touch()
+        task = self.call("bd", "create", "--type", "task", "--title", "Add file", "--silent")
+        self.check_pulls()
+        self.wait_for(lambda: self.cli("explain", task)["task"]["status"] == "closed")
+        runs = list(reversed(self.cli("runs")))
+        gates = [r["result"] for r in runs if r["hook"] == "verify"]
+        self.assertEqual(["corrections", "corrections", "approved"], [g["status"] for g in gates])
+        self.assertEqual(gates[0]["batch"], gates[1]["batch"])
+        finding, = gates[0]["batch"]
+        self.assertEqual("closed", self.cli("explain", finding)["task"]["status"])
+        self.assertEqual([gates[1]["arbitration"]], [r["task"] for r in runs if r["hook"] == "arbitrate"])
+        self.assertEqual(1, sum(r["hook"] == "publish" for r in runs))
 
     def test_delivery(self):
         self.assertTrue(self.cli("status")["loaded"])
@@ -704,7 +883,7 @@ hooks:
         self.wait_for(lambda: self.cli("explain", task)["task"]["status"] == "closed")
         runs = self.cli("runs")
         self.assertEqual([(r["hook"], r["status"]) for r in reversed(runs) if not r.get("monitor")],
-                         [(h, "completed") for h in ("intake", "classify", "initialize-task", "plan", "expand", "develop", "review",
+                         [(h, "completed") for h in ("intake", "classify", "initialize-task", "research", "plan", "expand", "develop", "review",
                                                       "verify", "complete-unit", "validate-integration", "publish", "confirm-merge",
                                                       "cleanup", "complete-initiative")])
         self.assertFalse(tree.exists())
@@ -735,11 +914,17 @@ hooks:
         report, = first["reported_tasks"]
         self.assertEqual(task, self.cli("explain", report)["task"]["metadata"]["blocked_task"])
         self.call("bd", "update", report, "--status", "blocked")
+        # Let the automatic escalation release its slot before restarting
+        # with a single admission slot and running the monitor manually.
+        self.wait_for(lambda: any(r["hook"] == "escalate-report" and r["task"] == report
+                                  and r["status"] == "completed" for r in self.cli("runs")))
+        question, = json.loads(self.call("bd", "list", "--type", "question", "--json"))
         self.cli("restart")
         self.cli("monitor", "run", "blocked-tasks")
         second = self.wait_for(lambda: completed(2))
         self.assertEqual([report], second["reported_tasks"])
         self.assertEqual(1, len(second["result"]["findings"]))
+        self.call("bd", "close", question["id"], "--reason", "Handled separately")
         self.call("bd", "close", report, "--reason", "Done")
         self.cli("monitor", "run", "blocked-tasks", "--dry-run")
         self.assertNotIn("reported_tasks", self.wait_for(lambda: completed(3)))
