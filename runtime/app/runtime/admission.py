@@ -1,4 +1,5 @@
 """Node-wide limits for new work. Existing workers retain their reservations."""
+import os
 import time
 from pathlib import Path
 
@@ -16,11 +17,21 @@ def available_percent():
     return None
 
 
+def storage(path):
+    try:
+        stats = os.statvfs(path)
+    except OSError:
+        return None
+    return dict(available_mib=stats.f_bavail * stats.f_frsize // (1024 * 1024),
+                available_inodes=stats.f_favail if stats.f_files else None)
+
+
 class Admission:
     STEP_SECONDS = 15
     HEARTBEAT_WINDOW = 60
 
-    def __init__(self):
+    def __init__(self, state):
+        self.state = state
         self.limit = 1
         self.changed = time.monotonic()
         self.failures = {}
@@ -65,6 +76,19 @@ class Admission:
             target, reason = max(1, configured // 2), "low memory"
         else:
             target, reason = configured, "normal"
+        self.storage = {"scratch": storage(self.state), "tmp": storage("/tmp")}
+        for name, minimum in (("scratch", 512), ("tmp", 64)):
+            free = self.storage[name]
+            if free is None:
+                target, reason = 0, f"{name} unavailable"
+                break
+            inodes = free["available_inodes"]
+            if free["available_mib"] < minimum or (inodes is not None and inodes < 256):
+                target, reason = 0, f"critical {name} space"
+                break
+            if free["available_mib"] < 2 * minimum or (inodes is not None and inodes < 1024):
+                if target > max(1, configured // 2):
+                    target, reason = max(1, configured // 2), f"low {name} space"
         now = time.monotonic()
         if target <= self.limit:
             self.limit = target
@@ -75,4 +99,5 @@ class Admission:
         self.reason = "ramping up" if self.limit < target else reason
 
     def status(self):
-        return dict(limit=self.limit, reason=self.reason, available_percent=self.available)
+        return dict(limit=self.limit, reason=self.reason, available_percent=self.available,
+                    storage=self.storage)

@@ -166,3 +166,56 @@ class AdmissionTests(unittest.TestCase):
         self.clock.return_value = 61
         gate.heartbeat_failures({"b"})
         self.assertFalse(gate.checking)
+
+    def test_storage_pressure_and_unknown_samples_recover_gradually(self):
+        gate = self.engine.admission
+        for _ in range(5):
+            self.sample(80, 15)
+        disk = dict(available_mib=1023, available_inodes=1024)
+        tmp = dict(available_mib=128, available_inodes=1024)
+        with patch("app.runtime.admission.storage", side_effect=lambda p: tmp if p == "/tmp" else disk):
+            self.assertEqual(3, self.sample(80))
+            self.assertEqual("low scratch space", gate.reason)
+            tmp["available_mib"] = 63
+            self.assertEqual(0, self.sample(80))
+            self.assertEqual("critical tmp space", gate.reason)
+            self.assertEqual(63, gate.status()["storage"]["tmp"]["available_mib"])
+            tmp["available_mib"] = 128
+            disk["available_inodes"] = 0
+            self.assertEqual(0, self.sample(80, 15))
+            self.assertEqual("critical scratch space", gate.reason)
+            disk["available_inodes"] = 1024
+            disk["available_mib"] = 511
+            self.assertEqual(0, self.sample(80, 15))
+            disk["available_mib"] = 1024
+            self.assertEqual(1, self.sample(80, 15))
+        with patch("app.runtime.admission.os.statvfs", side_effect=OSError):
+            self.assertEqual(0, self.sample(80, 15))
+            self.assertEqual("scratch unavailable", gate.reason)
+
+    def test_saved_claims_renew_then_launch_one_at_a_time_without_blocking_stage_changes(self):
+        e = self.engine
+        for key in ("a", "b"):
+            e.store.save(dict(run_id=key, hook="develop", status="starting", task=key, owner=key,
+                              slots=[None], stages=[[None], ["developer"]], agents=["developer"], started=0))
+
+        def launch(run, hook, task):
+            run.update(status="running", terminal=run["run_id"], timeout=300)
+            e.store.save(run)
+
+        def issue(key):
+            return dict(id=key, assignee=key, issue_type="task", status="in_progress", labels=["action:develop"])
+
+        with patch.object(e, "begin", side_effect=launch) as begin, patch("app.runtime.beads.bd") as bd, \
+                patch("app.runtime.beads.show", side_effect=issue), patch("app.runtime.beads.unanswered", return_value=False):
+            self.memory.return_value = 10
+            e.manage(set())
+            self.assertEqual(2, bd.call_count)
+            begin.assert_not_called()
+            self.sample(80, 15)
+            e.manage(set())
+            begin.assert_called_once()
+            run = begin.call_args.args[0]
+            self.assertGreater(run["started"], 0)
+            self.assertTrue(e.reserve_stage(run["run_id"], 1))
+            self.assertEqual(1, sum(r["status"] == "starting" for r in e.store.runs()))

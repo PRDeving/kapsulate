@@ -719,8 +719,13 @@ hooks:
 import json, os, sys, time
 from pathlib import Path
 run = json.load(sys.stdin)["run_id"]
+state = Path(os.environ["KAPSULATE_DATA"]) / "runtime"
+scratch = Path(os.environ["TMPDIR"])
+assert scratch.parent == state / "scratch"
+assert Path(os.environ["GOCACHE"]).parent == scratch
+(state / ("scratch-" + run)).write_text(str(scratch))
 if "-resume-" not in run:
-    folder = Path(os.environ["KAPSULATE_DATA"]) / "runtime" / run
+    folder = state / run
     (folder / "heartbeat-error.json").write_text("{}")
     time.sleep(120)
 print(json.dumps({"ok": True}))
@@ -740,6 +745,10 @@ print(json.dumps({"ok": True}))
         result, = self.cli("runs")
         self.assertEqual((result["run_id"], result["resumes"], result["attempt"]), (run["run_id"], 1, 1))
         self.assertEqual(result["result"], {"ok": True})
+        state = self.root / "runtime"
+        paths = [Path((state / ("scratch-" + run["run_id"] + suffix)).read_text()) for suffix in ("", "-resume-1")]
+        self.assertNotEqual(*paths)
+        self.wait_for(lambda: not any(path.exists() for path in paths))
 
     def test_recover_after_publication_before_output(self):
         script = self.root / "workflow/scripts/publish.py"

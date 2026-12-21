@@ -65,7 +65,7 @@ class Engine:
         self.activity = Activity()
         self.refresh_system_agents(initialize=True)
         self.reload()
-        self.admission = Admission()
+        self.admission = Admission(self.state)
         self.sample_capacity()
 
     def sample_capacity(self):
@@ -156,7 +156,7 @@ class Engine:
     def reserve_stage(self, run_id, index):
         # The daemon serializes admissions, including simultaneous requests after restart.
         self.sample_capacity()
-        active = [r for r in self.store.runs() if r["status"] in ACTIVE]
+        active = [r for r in self.store.runs() if r["status"] in ACTIVE and r["status"] != "starting"]
         run = next(r for r in active if r["run_id"] == run_id)
         stage = run["stages"][index]
         busy = self.room(stage, [r for r in active if r is not run], run.get("monitor"))
@@ -183,7 +183,7 @@ class Engine:
                 scopes.append("runner:github")
         return self.pauses.intersection(scopes)
 
-    def capacity(self, hook, task=None):
+    def capacity(self, hook, task=None, *, restarting=False):
         names = agents_in(hook["run"])
         monitor = hook.get("monitor")
         agents = self.agents(monitor)
@@ -194,7 +194,7 @@ class Engine:
         if paused:
             return f"Paused: {sorted(paused)}"
         history = self.store.runs()
-        active = [r for r in history if r["status"] in ACTIVE]
+        active = [r for r in history if r["status"] in ACTIVE and not (restarting and r["status"] == "starting")]
         cap = hook.get("limits", {}).get("concurrency")
         same = [r for r in active if r.get("monitor") == monitor and r["hook"] == hook["name"]]
         if monitor and same:
@@ -473,6 +473,14 @@ class Engine:
             self.deliver(run, hook, run["result"])
             return
         if run["status"] == "starting":
+            # Re-admit saved claims in order. Other unlaunched claims cannot
+            # consume slots here or prevent a live pipeline from advancing.
+            self.sample_capacity()
+            if self.capacity(hook, restarting=True) or not self.first_agent_available(run):
+                if run.get("owner") and run.get("task") and time.time() - self.last_heartbeat > 45:
+                    beads.bd("heartbeat", run["task"], actor=run["owner"], raw=True)
+                return
+            run["started"] = time.time()
             if run.get("monitor") or run.get("request_id"):
                 self.begin(run, hook, None)
                 return
@@ -563,15 +571,18 @@ class Engine:
     def recovery_ready(self, run, hook):
         if self.capacity(hook):
             return False
-        if run["check_pending"]:
-            return True
+        return run["check_pending"] or self.first_agent_available(run)
+
+    def first_agent_available(self, run):
         # A burst of resumes must not fill the node with preparation scripts
         # queued behind the same saturated agent. Keep these claims waiting
         # without an open terminal, leaving room for other kinds of work.
-        first = next((stage for stage in run["stages"] if any(stage)), ())
-        active = [r for r in self.store.runs() if r["status"] in ACTIVE and not r.get("monitor")]
+        first = next((stage for stage in run.get("stages", []) if any(stage)), ())
+        monitor = run.get("monitor")
+        active = [r for r in self.store.runs() if r["status"] in ACTIVE and r["status"] != "starting"
+                  and r.get("monitor") == monitor]
         for name in set(first) - {None}:
-            limit = self.agents()[name].get("limits", {}).get("concurrency")
+            limit = self.agents(monitor)[name].get("limits", {}).get("concurrency")
             used = sum(name in other.get("agents", []) for other in active)
             if limit and used + first.count(name) > limit:
                 return False

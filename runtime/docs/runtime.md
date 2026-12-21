@@ -297,8 +297,8 @@ The [dispatcher](../app/runtime/engine.py) checks [node capacity](../app/runtime
 before new runs and between pipeline stages. The configured global, hook,
 monitor and agent limits still apply. The node starts with one slot and adds
 at most one slot every 15 seconds. A lower target takes effect immediately.
-Run `kapsulate-runtime status --json` to see the current limit, reason and
-available memory percentage under `admission`.
+Run `kapsulate-runtime status --json` to see the current limit, reason,
+available memory percentage and storage samples under `admission`.
 
 | Guest MemAvailable / MemTotal | Target slots |
 | --- | --- |
@@ -306,6 +306,20 @@ available memory percentage under `admission`.
 | 15% through 25% | Half the global limit, rounded down, minimum one |
 | Below 15% | Zero |
 | Missing or invalid sample | One |
+
+The dispatcher also samples free space and available inodes on the runtime
+data volume (`storage.scratch`) and on `/tmp` (`storage.tmp`). The lowest
+target applies. An unreadable filesystem sample suspends new work.
+
+| Resource | Half capacity, minimum one | Zero slots |
+| --- | --- | --- |
+| Runtime data volume | Below 1024 MiB | Below 512 MiB |
+| `/tmp` | Below 128 MiB | Below 64 MiB |
+| Free inodes on either filesystem, when reported | Below 1024 | Below 256 |
+
+Saved claims awaiting launch renew their leases and recheck admission,
+pauses and the first agent's concurrency limit before starting. They do
+not occupy stage slots needed by live workers.
 
 A pipeline waiting between stages counts as one slot for new runs. It
 releases its previous stage's slots so other pipelines can progress.
@@ -316,9 +330,24 @@ continue even with zero slots.
 
 Heartbeat errors from two distinct running attempts within 60 seconds
 suspend new work. The dispatcher resumes at one slot after two successful
-Beads reconciliations at least 15 seconds apart, subject to memory pressure.
+Beads reconciliations at least 15 seconds apart, subject to resource pressure.
 Another heartbeat error or failed cycle restarts the health check. This
 controls admission only. Failed tickets retain their usual recovery policy.
+
+### Temporary storage
+
+The dispatcher and each Herdr worker get separate private directories under
+`$KAPSULATE_DATA/runtime/scratch` on the guest data volume. The dispatcher
+can still publish results when the guest's RAM-backed `/tmp` fills up.
+Stages in the same worker share `TMPDIR`, `TMP`, `TEMP` and private caches
+for Go builds and modules, npm, pip, uv and XDG applications. Parallel
+workers and retries get fresh directories.
+
+Use `mktemp -d` or `$TMPDIR` for disposable files. Explicit paths such as
+`/tmp` and `/dev/shm` still use guest memory. Keep durable outputs in the
+workspace. The worker removes its temporary files on exit. On startup and
+every minute, the dispatcher removes abandoned job directories. Each live
+worker holds a directory lock across dispatcher restarts.
 
 ### Journal and reconciliation
 

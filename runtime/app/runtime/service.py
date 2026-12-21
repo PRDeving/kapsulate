@@ -11,7 +11,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import beads, config, system_agents, worker
+from . import beads, config, scratch, system_agents, worker
 from .engine import Engine, ACTIVE
 from .messages import MAX_MESSAGE_BYTES
 
@@ -130,13 +130,16 @@ def daemon():
         return engine.command(args)
 
     signal.signal(signal.SIGTERM, stop)
-    next_poll = 0
+    next_poll = next_cleanup = 0
     with listener(DAEMON) as sock:
         while not done:
             serve(sock, handler)
             if time.monotonic() < next_poll:
                 continue
             try:
+                if time.monotonic() >= next_cleanup:
+                    next_cleanup = time.monotonic() + 60
+                    scratch.collect(DATA / "runtime")
                 if draining:
                     from .engine import terminals
                     engine.manage(terminals())
@@ -258,7 +261,8 @@ def main():
     if sys.argv[1:2] == ["_supervise"]:
         return supervise()
     if sys.argv[1:2] == ["_daemon"]:
-        return daemon()
+        with scratch.workspace(DATA / "runtime"):
+            return daemon()
     if sys.argv[1:2] == ["_worker"]:
         return worker.run(Path(sys.argv[2]))
     args = arguments()
