@@ -291,6 +291,35 @@ the dispatcher.
    while capacity remains.
 6. Report activity and deadlines. A failed cycle reports unknown activity.
 
+### Node admission
+
+The [dispatcher](../app/runtime/engine.py) checks [node capacity](../app/runtime/admission.py)
+before new runs and between pipeline stages. The configured global, hook,
+monitor and agent limits still apply. The node starts with one slot and adds
+at most one slot every 15 seconds. A lower target takes effect immediately.
+Run `kapsulate-runtime status --json` to see the current limit, reason and
+available memory percentage under `admission`.
+
+| Guest MemAvailable / MemTotal | Target slots |
+| --- | --- |
+| Above 25% | Configured global limit |
+| 15% through 25% | Half the global limit, rounded down, minimum one |
+| Below 15% | Zero |
+| Missing or invalid sample | One |
+
+A pipeline waiting between stages counts as one slot for new runs. It
+releases its previous stage's slots so other pipelines can progress.
+Parallel stages wait for their entire group to fit. Their existing wall-clock
+timeouts continue to apply. Pressure alone never terminates running work.
+Internal transitions, result collection, claim renewal and recovery checks
+continue even with zero slots.
+
+Heartbeat errors from two distinct running attempts within 60 seconds
+suspend new work. The dispatcher resumes at one slot after two successful
+Beads reconciliations at least 15 seconds apart, subject to memory pressure.
+Another heartbeat error or failed cycle restarts the health check. This
+controls admission only. Failed tickets retain their usual recovery policy.
+
 ### Journal and reconciliation
 
 The daemon enables the [Beads journal](https://github.com/gastownhall/beads/blob/v1.4.0/cmd/bd/events.go)

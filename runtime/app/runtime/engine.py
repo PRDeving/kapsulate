@@ -13,6 +13,7 @@ from .messages import valid_message
 from .store import Store
 from .monitors import Monitors
 from .activity import Activity
+from .admission import Admission
 from .outbox import enqueue
 
 ACTIVE = ("starting", "running", "recovering", "delivering")
@@ -58,11 +59,20 @@ class Engine:
         self.loaded = False
         self.config_error = self.problem = ""
         self.next_scan = 0
+        self.ready_for_claim = False
         self.last_heartbeat = 0
         self.pauses = set(self.store.get("pauses", []))
         self.activity = Activity()
         self.refresh_system_agents(initialize=True)
         self.reload()
+        self.admission = Admission()
+        self.sample_capacity()
+
+    def sample_capacity(self):
+        previous = self.admission.limit
+        self.admission.sample(self.config.get("limits", {}).get("concurrency", 6))
+        if self.admission.limit > previous:
+            self.next_scan = 0
 
     def refresh_system_agents(self, initialize=False):
         self.system_agents = {}
@@ -119,8 +129,9 @@ class Engine:
             return run["system_hook"]
         return self.config["hooks"].get(run["hook"])
 
-    def room(self, stage, active, monitor=None):
+    def room(self, stage, active, monitor=None, *, starting=False):
         used = [slot for run in active for slot in run.get("slots", run.get("agents") or [None])]
+        occupied = len(used)
         cap = self.config.get("limits", {}).get("concurrency", 6)
         if stage and len(used) + len(stage) > cap:
             return f"Global concurrency: {len(used)}/{cap}"
@@ -134,16 +145,25 @@ class Engine:
             cap = self.agents(monitor).get(name, {}).get("limits", {}).get("concurrency")
             if cap and used.count(name) + stage.count(name) > cap:
                 return f"Concurrency for {name}: {used.count(name)}/{cap}"
+        # A waiting pipeline still owns a terminal and a heartbeat. Count it
+        # against new starts, but release its slots for other stage changes.
+        if starting:
+            occupied += sum(1 for r in active if r.get("slots") == [] and any(r.get("stages", [])))
+        if stage and occupied + len(stage) > self.admission.limit:
+            return f"Node concurrency ({self.admission.reason}): {occupied}/{self.admission.limit}"
         return ""
 
     def reserve_stage(self, run_id, index):
         # The daemon serializes admissions, including simultaneous requests after restart.
+        self.sample_capacity()
         active = [r for r in self.store.runs() if r["status"] in ACTIVE]
         run = next(r for r in active if r["run_id"] == run_id)
         stage = run["stages"][index]
         busy = self.room(stage, [r for r in active if r is not run], run.get("monitor"))
-        run["slots"] = [] if busy else stage
-        self.store.save(run)
+        slots = [] if busy else stage
+        if run.get("slots") != slots:
+            run["slots"] = slots
+            self.store.save(run)
         return not busy
 
     def paused(self, hook):
@@ -192,7 +212,7 @@ class Engine:
                 scope = "hook:" + hook["name"] if key == "hook" else "global" if key == "global" else "agent:" + key
                 if count and self.store.archived(task, scope) + sum(r["task"] == task and not r.get("deferred") for r in runs) >= count:
                     return f"Iteration limit for {key}: {count}"
-        return self.room(config.slots(hook["run"])[0], active, monitor)
+        return self.room(config.slots(hook["run"])[0], active, monitor, starting=True)
 
     def start(self, hook, issue=None, pending=None, manual=False, attempt=1, retry=None, scheduled=False, dry_run=False,
               conversation=None):
@@ -260,6 +280,8 @@ class Engine:
         self.store.save(run, pending[0] if pending else None)
         self.activity.report(self, "busy", executed=(monitor, hook["name"]) if monitor and not dry_run else None)
         self.begin(run, hook, issue)
+        # A dispatch pass can admit several claims without returning to tick().
+        self.sample_capacity()
         return run_id
 
     def capacity_for_task(self, hook, run):
@@ -413,10 +435,15 @@ class Engine:
         self.save_outcome(run)
         self.next_scan = 0
 
+    def attempt_folder(self, run):
+        folder = self.state / run["run_id"]
+        return folder / "recovery" if run["status"] == "recovering" else folder
+
     def finish(self, run, live):
         hook = self.hook(run)
+        folder = self.attempt_folder(run)
         if run.get("terminal") in live and time.time() - run["started"] < run["timeout"] + 15:
-            if not (self.state / run["run_id"] / "heartbeat-error.json").exists():
+            if not (folder / "heartbeat-error.json").exists():
                 return
         if not hook:
             self.fail(run, worker.error("configuration_error", "Missing hook")["error"])
@@ -449,9 +476,6 @@ class Engine:
             self.begin(run, hook, task)
             return
         recovering = run["status"] == "recovering"
-        folder = self.state / run["run_id"]
-        if recovering:
-            folder = folder / "recovery"
         if (folder / "result.json").exists():
             record = json.loads((folder / "result.json").read_text())
         elif run["terminal"] in live:
@@ -504,7 +528,12 @@ class Engine:
 
     def manage(self, live):
         now = time.time()
-        for run in self.store.runs():
+        runs = self.store.runs()
+        failures = {run["run_id"] for run in runs if run["status"] in ("running", "recovering")
+                    and (self.attempt_folder(run) / "heartbeat-error.json").exists()}
+        self.admission.heartbeat_failures(failures)
+        self.sample_capacity()
+        for run in runs:
             try:
                 if run["status"] in ACTIVE:
                     self.finish(run, live)
@@ -547,6 +576,11 @@ class Engine:
         if rows or time.monotonic() >= self.next_scan:
             tasks = beads.bd("list", "--all", "--limit", 0) or []
             ready = {i["id"] for i in beads.ready({})}
+            self.ready_for_claim = any(
+                task["id"] in ready and any(
+                    "claim" in h and (h.get("system") or not config.engine_task(task))
+                    and matches(h["claim"], task) and not self.paused(h) for h in hooks.values())
+                for task in tasks)
             self.store.reconcile(hooks, tasks, ready)
             authentication.reconcile(self.store, self.pauses, tasks)
             self.next_scan = time.monotonic() + 15
@@ -558,12 +592,15 @@ class Engine:
             self.dispatch()
             self.report_activity()
         except Exception:
+            self.admission.health(False)
             self.activity.report(self, "unknown")
             raise
 
     def report_activity(self):
-        if self.problem or (self.config_error and self.root.exists()):
+        if self.problem or self.admission.checking or (self.config_error and self.root.exists()):
             return self.activity.report(self, "unknown")
+        if self.ready_for_claim and self.admission.limit < self.config.get("limits", {}).get("concurrency", 6):
+            return self.activity.report(self, "busy")
         retries = []
         for run in self.store.runs():
             if run["status"] in ACTIVE:
@@ -599,6 +636,9 @@ class Engine:
                 if not self.capacity(hook):
                     self.start(hook, scheduled=True)
         scan = self.scan()
+        if self.problem or scan:
+            self.admission.health(not self.problem)
+        self.sample_capacity()
         if "global" in self.pauses:
             return
         hooks = self.config["hooks"]
@@ -754,6 +794,8 @@ class Engine:
                 else:
                     key = self.store.notices.add("notify", **notice)
             return {"id": key}
+        if cmd in ("status", "run", "retry", "explain", "prompt", "monitor"):
+            self.sample_capacity()
         if cmd in ("status", "agents", "run", "retry", "explain", "prompt", "send"):
             self.refresh_system_agents()
         if cmd == "send":
@@ -765,6 +807,7 @@ class Engine:
             return self.reserve_stage(args["run_id"], args["index"])
         if cmd == "status":
             return dict(service="running", loaded=self.loaded, config_error=self.config_error,
+                        admission=self.admission.status(),
                         conversations=self.store.get("conversations", []),
                         assistant_error=self.agent_errors.get(ASSISTANT, ""),
                         specialist_error=self.agent_errors.get(SPECIALIST, ""),

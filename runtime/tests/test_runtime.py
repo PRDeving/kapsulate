@@ -585,7 +585,15 @@ agents:
         self.assertEqual(1, len(db.pending()))
         self.assertEqual("intake", db.pending()[0][1]["name"])
 
-    def test_capacity_is_shared_between_hooks_and_pauses_persist(self):
+    @patch("app.runtime.admission.available_percent", return_value=80)
+    def test_capacity_is_shared_between_hooks_and_pauses_persist(self, memory):
+        def warm_up(engine):
+            with patch("app.runtime.admission.time.monotonic", return_value=engine.admission.changed) as clock:
+                for _ in range(6):
+                    clock.return_value += 15
+                    engine.sample_capacity()
+
+        warm_up(self.engine)
         hook = self.engine.config["hooks"]["review"]
         for n in range(2):
             self.engine.store.save(dict(run_id=str(n), task=str(n), status="running",
@@ -598,6 +606,8 @@ agents:
         self.engine.pause("runner:codex", True)
         after = Engine(self.home, self.home)
         self.addCleanup(after.store.db.close)
+        self.assertIn("ramping up", after.capacity(after.config["hooks"]["verify"]))
+        warm_up(after)
         self.assertIn("Pause", after.capacity(hook))
         self.assertIn("Pause", after.capacity(after.config["hooks"]["develop"]))
         self.assertFalse(after.capacity(after.config["hooks"]["verify"]))
@@ -647,7 +657,8 @@ agents:
         store.ingest({"log": {"on": "run.completed"}}, [row])
         self.assertEqual([], store.pending())
 
-    def test_composite_capacity_persists_and_releases_between_stages(self):
+    @patch("app.runtime.admission.available_percent", return_value=80)
+    def test_composite_capacity_persists_and_releases_between_stages(self, memory):
         agent = dict(name="p", agent="planner")
         action = {"sequence": [agent, dict(name="group", parallel=[dict(name="script", script="x"),
                                                                     dict(name="d", agent="developer")])]}
@@ -656,11 +667,15 @@ agents:
         self.assertEqual(config.slots({"transition": {}}), [[]])
         e = self.engine
         e.config["limits"]["concurrency"] = 2
+        with patch("app.runtime.admission.time.monotonic", return_value=e.admission.changed + 15):
+            e.sample_capacity()
         e.store.save(dict(run_id="r", task="x", hook="mixed", agents=["planner", "developer"],
                           slots=stages[0], stages=stages, status="running"))
         e.store.save(dict(run_id="s", task="y", hook="other", agents=[], slots=[None], status="running"))
         self.assertFalse(e.reserve_stage("r", 1))
-        self.assertFalse(e.capacity(e.config["hooks"]["plan"]))
+        self.assertEqual([], e.store.run("r")["slots"])
+        self.assertIn("Node concurrency", e.capacity(e.config["hooks"]["plan"]))
+        self.assertFalse(e.room(["planner"], e.store.runs()))
         e.store.save(dict(run_id="s", status="completed", hook="other"))
         self.assertTrue(e.reserve_stage("r", 1))
         self.assertIn("Global", e.capacity(e.config["hooks"]["review"]))
