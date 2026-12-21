@@ -8,6 +8,7 @@
 </p>
 
 <p align="center">
+  <a href="#features">Features</a> ·
   <a href="#quickstart">Quickstart</a> ·
   <a href="#customize-your-runtime">Customize</a> ·
   <a href="docs/security.md">Security</a> ·
@@ -19,17 +20,18 @@ Kapsulate is a self-hosted runtime for autonomous coding agents. Each **node**
 is an isolated Linux VM that keeps working after you disconnect.
 
 ```bash
-kapsulate node send UUID \
-  "Add CSV export for orders"
+kapsulate node send UUID "Add a CSV export endpoint and a download button"
 ```
 
-![The default workflow plans the work, develops and reviews each change, then verifies it. Requested changes go back to development before publication.](assets/workflow.svg)
+[![The default workflow plans the work, develops and reviews each change, then verifies it. Requested changes go back to development before publication.](assets/workflow.svg)](runtime/docs/default-workflow.md#lifecycle-of-an-initiative)
 
-The [default workflow](runtime/docs/default-workflow.md#lifecycle-of-an-initiative)
-breaks your request into tasks. Agents write the code, review it and fix issues.
-With [GitHub configured](runtime/docs/operations.md#github-and-publishing), it
-opens draft pull requests after verification. You [answer questions](runtime/docs/default-workflow.md#questions-and-investigations)
-as needed and decide what to merge.
+## Features
+
+- **One prompt, multiple repos** · Coordinate [backend and frontend changes](runtime/docs/default-workflow.md#example-with-two-repositories) in a single plan.
+- **Parallel development** · Agents work on independent tasks in [separate Git worktrees](runtime/docs/default-workflow.md#development-and-review).
+- **Automated review** · Agents fix issues and [test the combined changes](runtime/docs/default-workflow.md#integrated-validation).
+- **Mid-task feedback** · [Answer questions](runtime/docs/default-workflow.md#questions-and-investigations) or [request changes](runtime/docs/default-workflow.md#corrections-to-an-active-delivery) without starting over.
+- **Draft pull requests** · [Connect GitHub](runtime/docs/operations.md#github-and-publishing) to get a draft when checks pass. You decide what to merge.
 
 ## Customize your runtime
 
