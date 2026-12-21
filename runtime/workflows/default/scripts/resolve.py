@@ -7,6 +7,7 @@ import subprocess
 from initiative import Project, bd, check, command, records
 from integration import changes, locked, setting, workspace
 import write_scope
+import decisions
 from tickets import Children
 
 
@@ -18,7 +19,7 @@ def track(report, target):
 
 def recommend(task, blocked, result):
     target = blocked["id"]
-    if "execution-failed" in blocked["labels"]:
+    if "execution-failed" in blocked.get("labels", []):
         attempts = json.loads(command("kapsulate-runtime", "runs", "--json"))
         latest = next((r for r in attempts if r.get("task") == target and r.get("owner")), None)
         if latest:
@@ -40,7 +41,7 @@ def recommend(task, blocked, result):
 def check_delivery(blocked, proof, reviewing):
     meta = write_scope.effective(blocked["metadata"])
     check(blocked["parent"] == meta["unit"] and not blocked.get("assignee")
-          and not {"manual", "execution-failed"}.intersection(blocked["labels"]),
+          and not {"manual", "execution-failed"}.intersection(blocked.get("labels", [])),
           "Task requires manual recovery")
     unit = bd("show", meta["unit"])[0]
     check(unit["status"] == "open" and unit["parent"] == meta["initiative"], "Inactive unit")
@@ -87,19 +88,18 @@ def repair(task, blocked, proof, reviewing):
             return dict(action="blocked", summary="The extra files were not approved.", fixes=[], question=None)
         write_scope.grant(meta, missing, answer["id"])
         check(not check_delivery(blocked, proof, reviewing), "File scope still incomplete")
-    command("bd", "update", target, "--if-revision", str(blocked["revision"]), "--if-status", "blocked",
-            "--if-assignee", "", "--status", "open", "--set-metadata", "repair_report=" + task["id"])
-    return dict(action="scheduled", correction=target, fixes=[], question=None,
-                summary="Rescheduled the original delivery check on " + target)
+    return decisions.schedule(task, blocked)
 
 
 def resolve(task, result):
     info = task.get("metadata") or {}
     target = info.get("blocked_task")
-    if result["action"] not in ("retry", "resume", "fix"):
-        return result
+    question = result.get("question")
+    structured = isinstance(question, dict) and any(k in question for k in ("kind", "write_files", "wait_for_task"))
+    if not target and structured:
+        return dict(action="blocked", summary="This decision needs a current block.", fixes=[], question=None)
     if not target:
-        return result if result["action"] == "fix" else dict(result, action="blocked")
+        return result if result["action"] in ("dismiss", "fix", "needs_input", "blocked") else dict(result, action="blocked")
     if not info.get("checksum"):
         return dict(action="blocked", summary="Legacy report requires confirmation.", fixes=[], question=None)
     origin = info["kapsulate_origin"]
@@ -109,24 +109,42 @@ def resolve(task, result):
     meta = blocked.get("metadata") or {}
     if blocked["status"] != "blocked" or blocked["updated_at"] != info["blocked_at"]:
         return dict(action="dismiss", summary="The block changed during investigation.", fixes=[], question=None)
+    try:
+        if write_scope.linked(task):
+            previous = records(task["id"]).get("investigate", {}).get("result", {}).get("question")
+            if isinstance(previous, dict) and previous.get("decision"):
+                applied = decisions.apply(task, blocked, previous, check_delivery)
+                if applied:
+                    return applied
+        if structured:
+            return dict(result, action="needs_input", fixes=[], question=decisions.prepare(blocked, question))
+    except ValueError as error:
+        return dict(action="blocked", summary=result["summary"] + " " + str(error), fixes=[], question=None)
+    if result["action"] in ("dismiss", "needs_input", "blocked"):
+        return result
     if result["action"] in ("retry", "resume"):
         return recommend(task, blocked, result)
+    if result["action"] == "apply_decision":
+        return dict(action="blocked", summary="No matching executable decision.", fixes=[], question=None)
     if not meta.get("initiative") and "role:initiative" not in blocked.get("labels", []):
-        return result
+        return result if result["action"] == "fix" else dict(result, action="blocked")
     # Failed tools, merge conflicts and exhausted recoveries need an explicit
     # intervention. Never publish these findings as unrelated new requests.
     history = records(target)
     verification = history.get("verify", {}).get("result", {})
     review = history.get("review", {}).get("result", {})
-    reviewing = ("action:review" in blocked["labels"] and review.get("verdict") == "blocked"
-                 and review.get("summary", "").startswith("Invalid review:"))
-    if reviewing or ("action:verify" in blocked["labels"] and verification.get("status") == "blocked"
+    reviewing = ("action:review" in blocked.get("labels", []) and review.get("verdict") == "blocked"
+                 and review.get("summary", "").startswith(("Invalid review:", "Review repair exhausted:")))
+    if (result["action"] == "repair_review" and not reviewing) or (
+            result["action"] == "reverify" and "action:verify" not in blocked.get("labels", [])):
+        return dict(action="blocked", summary="The requested check does not match the delivery.", fixes=[], question=None)
+    if reviewing or ("action:verify" in blocked.get("labels", []) and verification.get("status") == "blocked"
                      and verification.get("reason") == "Unit edited paths outside its plan"):
         try:
             return repair(task, blocked, review if reviewing else verification, reviewing)
         except ValueError as error:
             return dict(action="blocked", summary=str(error), fixes=[], question=None)
-    if ("action:verify" not in blocked["labels"] or meta.get("correction")
+    if (result["action"] != "fix" or "action:verify" not in blocked.get("labels", []) or meta.get("correction")
             or verification.get("status") != "blocked" or verification.get("reason")
             or records(meta["review"])["review"]["result"]["verdict"] != "changes_requested"):
         return dict(action="blocked", summary=result["summary"], fixes=[], question=None)

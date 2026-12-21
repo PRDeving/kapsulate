@@ -3,15 +3,14 @@ import json
 import sys
 
 from integration import prepare
-from reviews import context, repair_context
+from reviews import context, repair_context, replay
 from initiative import Project, bd, check, records
 import write_scope
 
 data = json.load(sys.stdin)
 task = data["task"]["id"]
 ticket = bd("show", task)[0]
-if "development" not in ticket["metadata"]:
-    write_scope.apply_answer(ticket)
+write_scope.apply_answer(ticket)
 meta = write_scope.effective(ticket["metadata"])
 if data.get("resume"):
     from interruption import workspace_state
@@ -41,4 +40,8 @@ if "development" in meta:
     previous = repair_context(task)
     if previous:
         info["review_repair"] = previous
+        if meta.get("repair_report"):
+            saved = replay(previous, info)
+            if saved:
+                info["rejection"] = saved
 print(json.dumps(info))

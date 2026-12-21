@@ -220,13 +220,13 @@ else:
         ref = result.pop("resolved")[0]["ticket"]
         result["assessments"][0]["outcome"] = "failed"
         result.update(verdict="changes_requested", resolved=[],
-                      findings=[dict(case_id="C1", category="unresolved", detail="Missing validation", ticket=ref,
+                      findings=[dict(case_id="C1", origin="unknown", detail="Missing validation", ticket=ref,
                                      severity="major", resolution="Validate", justification="Still invalid")])
     if (Path.home() / "correction").exists():
         (Path.home() / "correction").unlink()
         result["assessments"][0]["outcome"] = "failed"
         result.update(verdict="changes_requested",
-                      findings=[dict(case_id="C1", category="initial", detail="Missing validation", ticket=None,
+                      findings=[dict(case_id="C1", origin="unknown", detail="Missing validation", ticket=None,
                                      severity="major", resolution="Validate", justification="Invalid output")])
 assert Path(sys.argv[0]).name == "codex"
 assert sys.argv[sys.argv.index("--model")+1] == ("gpt-6-luna" if agent == "task-classifier" else "gpt-6.2-sol")
@@ -914,11 +914,17 @@ print(json.dumps({"ok": True}))
         report, = first["reported_tasks"]
         self.assertEqual(task, self.cli("explain", report)["task"]["metadata"]["blocked_task"])
         self.call("bd", "update", report, "--status", "blocked")
+        # Let the automatic escalation release its slot before restarting
+        # with a single admission slot and running the monitor manually.
+        self.wait_for(lambda: any(r["hook"] == "escalate-report" and r["task"] == report
+                                  and r["status"] == "completed" for r in self.cli("runs")))
+        question, = json.loads(self.call("bd", "list", "--type", "question", "--json"))
         self.cli("restart")
         self.cli("monitor", "run", "blocked-tasks")
         second = self.wait_for(lambda: completed(2))
         self.assertEqual([report], second["reported_tasks"])
         self.assertEqual(1, len(second["result"]["findings"]))
+        self.call("bd", "close", question["id"], "--reason", "Handled separately")
         self.call("bd", "close", report, "--reason", "Done")
         self.cli("monitor", "run", "blocked-tasks", "--dry-run")
         self.assertNotIn("reported_tasks", self.wait_for(lambda: completed(3)))

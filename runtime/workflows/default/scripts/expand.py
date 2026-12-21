@@ -3,6 +3,7 @@ import json
 import sys
 
 import briefs
+import reviews
 from initiative import bd, records
 from planning import select
 from tickets import Children, create_round, fill_root, ordered_units
@@ -29,6 +30,7 @@ def expand(task):
     for item, deps in order:
         key = item["key"]
         data = dict(item, **shared, prerequisites=[ids[dep] for dep in deps])
+        data["acceptance_matrix"] = reviews.cases(data)
         if item.get("requires_contracts"):
             data["contract_sources"] = {name: contracts[name] for name in item["requires_contracts"]}
         data.setdefault("description", item["title"])

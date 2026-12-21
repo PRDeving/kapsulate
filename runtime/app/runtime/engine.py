@@ -430,7 +430,16 @@ class Engine:
                 self.fail(run, worker.error("delivery_error", exc)["error"])
                 return
         if run["task"]:
-            beads.publish(run["task"], self.record(run, "completed", result=result))
+            record = self.record(run, "completed", result=result)
+            transition = (action or {}).get("transition", {})
+            if (run["owner"] and transition.get("status") == "open" and "defer" not in transition
+                    and not transition.get("labels") and not run.get("dry_run")):
+                issue = beads.show(run["task"])
+                record["progress"] = beads.progress(issue, result)
+                if beads.repeating(beads.history(run["task"]), run, record["progress"]):
+                    record["stalled"] = True
+                    action = {"transition": {"status": "blocked", "unassign": True}}
+            beads.publish(run["task"], record)
         if action and not run.get("dry_run"):
             guard = {k: v for k, v in hook.get("when", {}).items() if k in ("labels", "priority", "type", "status")}
             ids = beads.apply(run["task"], run["run_id"], action, result, run["owner"], guard, run)

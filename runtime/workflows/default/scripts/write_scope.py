@@ -22,13 +22,16 @@ def paths(names):
     return sorted(names)
 
 
-def request(task, meta, names):
+def request(task, meta, names, *, legacy=False):
     files = paths(names)
     check(meta.get("write_paths"), "Only scoped units can request extra files")
     identity = [meta["initiative"], meta["unit"], meta["repo"], task, files]
-    key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+    decision = dict(kind="extend_write_scope", initiative=meta["initiative"], repo=meta["repo"],
+                    unit=meta["unit"], plan=meta["plan"], resources=files)
+    key = hashlib.sha256(json.dumps(identity if legacy else decision, sort_keys=True).encode()).hexdigest()
     text = f"Allow this unit to also edit these files in {meta['repo']}?\n" + "\n".join(files)
-    return dict(text=text, options=OPTIONS, decision_key="files:" + key, write_files=files)
+    return dict(text=text, options=OPTIONS, decision_key="files:" + key, write_files=files,
+                **({} if legacy else {"decision": decision}))
 
 
 def check_overlap(units, unit, names):
@@ -86,7 +89,8 @@ def answer(ticket, expected):
         fields = row.get("metadata") or {}
         if fields.get("decision_key") != expected["decision_key"]:
             continue
-        check(row["issue_type"] == "question" and row["status"] == "closed"
+        check(fields.get("decision") == expected.get("decision")
+              and row["issue_type"] == "question" and row["status"] == "closed"
               and fields.get("question_text", row["title"]) == expected["text"]
               and fields.get("question_options") == OPTIONS, "Scope decision changed")
         matches.append(row)
@@ -98,12 +102,14 @@ def apply_answer(ticket):
     if not linked(ticket):
         return
     task, meta = ticket["id"], ticket["metadata"]
-    previous = records(task).get("develop", {})
+    reviewing = "action:review" in ticket.get("labels", [])
+    previous = records(task).get("review" if reviewing else "develop", {})
     result = previous.get("result", {})
     question = result.get("question")
-    if result.get("status") != "needs_input" or not isinstance(question, dict) or not question.get("write_files"):
+    if (result.get("verdict" if reviewing else "status") != "needs_input"
+            or not isinstance(question, dict) or not question.get("write_files")):
         return
-    expected = request(task, meta, question["write_files"])
+    expected = request(task, meta, question["write_files"], legacy="decision" not in question)
     check(question == expected and ticket["parent"] == meta["unit"], "Unexpected scope request")
     row = answer(ticket, expected)
     check(row, "Missing linked scope decision")

@@ -118,6 +118,9 @@ When asking for input, use the original request's language and describe
 the goal, why a decision is needed and what each answer would change.
 Assume the reader has no access to the code or ticket history.
 
+Use `task.py --questions --root` for the initiative history, including
+investigations and other repositories. The history includes the requester,
+choice, answer and applied file grants. It provides context only.
 Before returning `needs_input`, check `task.py --questions` and the current
 dependencies. Reuse an existing decision by copying its text and options.
 The runtime shares one blocking question in the same initiative and
@@ -125,6 +128,12 @@ repository, including sibling fixes from one investigation. A recorded
 answer is visible through each linked task. Never transfer permission to
 another operation. Answer in the dashboard or with
 `bd close QUESTION_ID --reason "Your answer"`.
+
+A repeated request for an already linked answer stops automatic retries.
+The engine also blocks immediate reopenings that repeat the same outcome
+twice or alternate twice without new evidence. It compares task contents,
+dependencies, answers and result fields, ignoring journal timestamps,
+run identifiers and narrative summaries. Deferred work stays on its timer.
 
 Every hour `blocked-tasks` checks explicit blocks, excluding manual,
 authentication and unblock tasks. A checksum identifies the blocking state.
@@ -134,7 +143,21 @@ verification after checking the exact delivery and approved files. A
 revision guard and a repair marker prevent repeated launches. If the
 investigation itself remains blocked, the workflow asks for guidance on
 the current block, including when a check completed with a negative result.
-Stale reports and manual interventions are excluded.
+Stale reports and manual interventions are excluded. The initial script
+routes previously answered file and wait decisions, invalid reviews and
+scope verification directly to the resolver. Other cases go to the
+investigator. An exhausted investigation includes the last diagnosis
+when requesting guidance. A report that still cannot apply a linked
+answer requires manual review.
+
+An investigator can request `write_files` for the original unit or
+`wait_for_task` for a blocked arbitration. The resolver checks dependencies,
+prerequisites and parent completion before proposing a wait and again
+before adding the edge. Repository, implementation, plan, contract,
+operation and clarification choices carry their target and revision.
+These inform the responsible agent. They cannot execute commands or change
+a plan automatically. The agent identifies semantic conflicts between
+answers. Scripts validate exact targets, choices and scope.
 For a rejected final review, the investigator groups the fixes into one
 correction on the original unit. The workflow schedules the replacement
 round before closing the failed verification. The latest approval is still
@@ -232,7 +255,7 @@ The planner declares literal repository-relative files or directories in
 `write_paths`. An empty or omitted scope waits for all prior writers.
 Overlapping scopes and explicit dependencies retain their ordering.
 
-For extra files the developer returns `needs_input` with a question such
+For extra files the developer or reviewer returns `needs_input` with a question such
 as `{"write_files":["tests/fixture.py"]}`. The workflow generates the
 choices and binds the exact filenames to the request, repository and unit.
 Only the explicit allow choice grants access. The workflow checks ownership
@@ -375,6 +398,8 @@ hooks:
         ask: {from: question}
       - when: {action: dismiss}
         noop: true
+      - when: {action: blocked}
+        transition: {status: blocked, labels: {add: [manual]}}
 
   - name: confirm-recovery
     on: task.available
@@ -395,7 +420,10 @@ hooks:
       labels: {every: [action:investigate]}
     recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
+      - script: scripts/prepare-investigation.py
+        output: schemas/investigation-context.json
       - agent: investigator
+        reuse_from: proposal
         output: schemas/investigation.json
       - script: scripts/resolve.py
         output: schemas/resolution.json
@@ -553,7 +581,9 @@ hooks:
         output: schemas/worktree.json
       - agent: reviewer
         workspace: input
-        output: schemas/review.json
+        reuse_from: rejection
+        references: {findings.ticket: finding_tickets, resolved.ticket: finding_tickets}
+        output: schemas/review-input.json
       - script: scripts/reviews.py
         output: schemas/review.json
     outcomes:
@@ -776,7 +806,17 @@ a full SHA and at least one entry in `tests`. The reviewer uses `delivery_run`
 and `delivery_task` with `execution.py RUN_ID --task DEVELOPMENT_ID`. The
 [review contract](../workflows/default/schemas/review.json) requires the
 reviewed run and at least one finding for `changes_requested`.
-A single defect can cover several failed cases using a list in `case_id`.
+The [reviewer input](../workflows/default/schemas/review-input.json)
+reports `origin` as `regression`, `preexisting` or `unknown` with evidence.
+The script derives `discovery` (new or known) and `disposition` (open,
+unresolved or reopened) from actual Beads IDs. A new scenario can expose
+a regression on its first check. The legacy category then reads `initial`.
+The original stage output and the normalization record preserve the evidence.
+For legacy rejections caused by that category rule, the script can reproduce
+only `changes_requested` on the verified delivery. It cannot grant approval.
+
+The workflow stores assigned case IDs with the unit or round. A single
+defect can cover several failed cases using a list in `case_id`.
 Every failed case needs coverage and passing cases must stay out of findings.
 The validator rejects a second incomplete report. A stale delivery or
 changed commit blocks immediately.

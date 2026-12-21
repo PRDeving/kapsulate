@@ -140,7 +140,8 @@ def create_round(unit, number, blockers, previous=None, *, correction=None, firs
     if batch:
         meta["batch"] = list(batch)
     if additional_cases:
-        meta["additional_cases"] = list(additional_cases)
+        meta["additional_cases"] = [dict(row, case_id=row.get("case_id", f"A{i}"))
+                                    for i, row in enumerate(additional_cases, 1)]
     if info.get("contract_sources"):
         meta["contract_sources"] = info["contract_sources"]
     if info.get("write_paths"):
@@ -148,6 +149,7 @@ def create_round(unit, number, blockers, previous=None, *, correction=None, firs
     title = f'{unit["title"]} (ronda {number})'
     if correction:
         meta.update(correction=correction["id"], first_round=first_round or number)
+        meta["correction_cases"] = reviews.correction_cases(correction, meta["first_round"])
         request = correction["description"] + "\n" + correction.get("acceptance_criteria", "")
         scope = (f"Correction requested in {correction['id']}\n{request}\n\n"
                  f"Unit context\n{info['description']}\n{acceptance(info['acceptance_criteria'])}")

@@ -38,14 +38,9 @@ cannot be performed, explain the blocker instead of claiming a pass.
 Attach findings to failed cases only. Include every blocking defect together,
 grouped by cause, and identify location, impact and reproduction in detail.
 Use one finding with a list in case_id when one defect breaks several cases.
-Classify each finding as initial when all its cases are new, unresolved
-for an outstanding failure, regression for a new break caused by a change,
-or missed for an older defect discovered late. Cite the earlier commit or
-finding and explain why a late defect escaped review. Recheck earlier
-findings against the current commit. Report real defects even when missed
-previously. Keep optional improvements in the summary.
-
-Group the explanation of shared causes in summary. Keep individual defects
-separate in findings. Compare the ticket ID, case and original reproduction
-before declaring a defect unresolved. Use reopened when the same previously
-closed defect recurs. Validate the developer's evidence independently.
+Use regression for a demonstrated break caused by a change, preexisting
+for a demonstrated earlier defect and unknown otherwise. Cite evidence,
+including earlier commits when relevant. Compare the original reproduction
+and cases before referencing an existing ticket. Use the actual ticket ID,
+including for a recurrence. Recheck all pending tickets independently.
+Keep separate defects separate, even when they share a case.

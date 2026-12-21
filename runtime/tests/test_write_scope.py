@@ -34,7 +34,7 @@ class ScopeTests(unittest.TestCase):
         worker.check(FLOW, "schemas/implementation.json", result)
         question = result["question"]
         answer = dict(id="q", issue_type="question", status="closed", title=question["text"],
-                      metadata=dict(question_text=question["text"], question_options=question["options"],
+                      metadata=dict(decision=question["decision"], question_text=question["text"], question_options=question["options"],
                                     decision_key=question["decision_key"]))
         with patch.object(write_scope, "records", return_value={"develop": dict(result=result)}), \
                 patch.object(write_scope, "bd", return_value=[answer]), patch.object(write_scope, "grant") as grant:
@@ -92,7 +92,7 @@ class ScopeTests(unittest.TestCase):
         proposal = dict(action="fix", summary="Repair", fixes=[{}])
         proof = dict(review=dict(result=dict(verdict="blocked", summary="Invalid review: missing case")))
         with patch.object(resolve, "bd", return_value=[ticket]), patch.object(resolve, "records", return_value=proof), \
-                patch.object(resolve, "check_delivery", return_value=[]), patch.object(resolve, "command") as cmd:
+                patch.object(resolve, "check_delivery", return_value=[]), patch.object(resolve.decisions, "command") as cmd:
             self.assertEqual("scheduled", resolve.resolve(report, proposal)["action"])
             args = cmd.call_args.args
             self.assertEqual("r", args[2])

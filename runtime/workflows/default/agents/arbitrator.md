@@ -12,3 +12,8 @@ contracts, owners, repositories or write scope. Explain the revised work
 and grouped fixes in summary. If responsibilities must change or a human
 decision is needed, use escalate with the precise blocker. Never trade a
 valid defect for a smaller round count.
+
+Read the parent unit's file_grants and linked decisions before escalating.
+A granted literal file is in scope for that unit. Retain the defect and
+schedule correction if that resolves the ownership question. Never propose
+waiting for a unit that depends directly or indirectly on this one.

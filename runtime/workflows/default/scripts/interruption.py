@@ -109,7 +109,7 @@ def decide(task, data):
     if phase in ("plan", "investigate", "assess", "judge-plan", "arbitrate"):
         # A saved model decision is immutable. Replay only the deterministic
         # finalizer, including its keyed child records and guarded transitions.
-        index = 1 if phase in ("assess", "judge-plan") else 0
+        index = 1 if phase in ("assess", "judge-plan", "investigate") else 0
         if len(stages) > index + 1:
             return completed(stages[-1])
         if len(stages) > index:

@@ -105,6 +105,8 @@ hooks:
         ask: {from: question}
       - when: {action: dismiss}
         noop: true
+      - when: {action: blocked}
+        transition: {status: blocked, labels: {add: [manual]}}
 
   - name: confirm-recovery
     on: task.available
@@ -125,7 +127,10 @@ hooks:
       labels: {every: [action:investigate]}
     recovery: {script: scripts/interruption.py, output: schemas/recovery.json, interruptions_only: true}
     run:
+      - script: scripts/prepare-investigation.py
+        output: schemas/investigation-context.json
       - agent: investigator
+        reuse_from: proposal
         output: schemas/investigation.json
       - script: scripts/resolve.py
         output: schemas/resolution.json
@@ -283,7 +288,9 @@ hooks:
         output: schemas/worktree.json
       - agent: reviewer
         workspace: input
-        output: schemas/review.json
+        reuse_from: rejection
+        references: {findings.ticket: finding_tickets, resolved.ticket: finding_tickets}
+        output: schemas/review-input.json
       - script: scripts/reviews.py
         output: schemas/review.json
     outcomes:

@@ -3,7 +3,7 @@ from initiative import bd, check, command
 
 
 def inventory(children):
-    return [dict(id=c["id"], status=c["status"], **c["metadata"])
+    return [dict(c["metadata"], id=c["id"], status=c["status"])
             for c in children if "role:finding" in c.get("labels", [])]
 
 
@@ -26,8 +26,12 @@ def reconcile(report, tickets):
         ref = item["ticket"]
         check(ref in pending and ref not in accounted, "Unknown or duplicate resolution " + ref)
         accounted.add(ref)
+    reported = set()
     for item in report["findings"]:
         ref = item["ticket"]
+        keys = {signature(case, item["detail"]) for case in affected_cases(item)}
+        check(keys.isdisjoint(reported), "Duplicate finding in report")
+        reported.update(keys)
         category = item["category"]
         if category in ("unresolved", "reopened"):
             check(ref in known and ref not in accounted
@@ -36,9 +40,7 @@ def reconcile(report, tickets):
             check((ref in pending) == (category == "unresolved"), "Finding status mismatch")
             accounted.add(ref)
         else:
-            keys = {signature(case, item["detail"]) for case in affected_cases(item)}
             check(ref is None and keys.isdisjoint(signatures), "Duplicate finding or unexpected reference")
-            signatures.update(keys)
     check(pending <= accounted, "Missing dispositions for " + ", ".join(sorted(pending - accounted)))
 
 
@@ -46,6 +48,8 @@ def record(tickets, origin, commit, number, index, item):
     data = dict(unit=tickets.parent, origin=origin, detected_commit=commit, first_seen_round=number,
                 case_id=item["case_id"], detail=item["detail"], severity=item["severity"],
                 resolution=item["resolution"], category=item["category"], justification=item["justification"])
+    if "disposition" in item:
+        data.update(defect_origin=item["origin"], discovery=item["discovery"], disposition=item["disposition"])
     return tickets.add(f"finding-{origin}-{index}", "role:finding",
                        f"Finding · {', '.join(affected_cases(item))} · {item['detail'].splitlines()[0][:100]}", data,
                        brief=(f"{item['detail']}\n\n{item['justification']}\n{origin} @ {commit}",

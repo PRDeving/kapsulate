@@ -152,6 +152,37 @@ def reserve(request, index, deadline):
         time.sleep(.5)
 
 
+def bind_references(contract, bindings, prepared):
+    """Offer only IDs supplied by the preceding script. The finalizer rechecks live state."""
+    for path, source in bindings.items():
+        collection, key = path.split(".")
+        array = contract["properties"][collection]
+        field = array["items"]["properties"][key]
+        ids = sorted({row["id"] for row in prepared[source]})
+        if "null" in field.get("type", []):
+            ids.append(None)
+        if ids:
+            field["enum"] = ids
+        else:
+            array["maxItems"] = 0
+
+
+def clean_choices(value, fields):
+    if not isinstance(value, dict):
+        return value
+    for field in fields:
+        question = value.get(field)
+        options = question.get("options") if isinstance(question, dict) else None
+        if not isinstance(options, list) or not all(isinstance(s, str) for s in options):
+            continue
+        choices = list(dict.fromkeys(s.strip() for s in options if s.strip()))
+        require(len(choices) == 2 and choices[0].casefold() != choices[1].casefold()
+                and all(s.isprintable() and len(s) <= 80 for s in choices),
+                "Expected two distinct, complete answers")
+        question["options"] = choices
+    return value
+
+
 def pipeline(folder, request):
     deadline = time.monotonic() + request["timeout"]
     value = {}
@@ -168,8 +199,11 @@ def pipeline(folder, request):
         resume = request.get("resume") or {}
         if resume.get("agent_stage") == index and "agent" in step:
             output = resume["decision"]
+        elif "reuse_from" in step and step["reuse_from"] in value:
+            output = value[step["reuse_from"]]
         else:
             output = execute(target, payload)
+        clean_choices(output, request.get("ask_fields", []))
         value = check(Path(request["root"]), step["output"], output)
         save(target / "result.json", value)
         offset += len(waves(step))
@@ -193,6 +227,11 @@ def execute(folder, request):
     if "agent" in action:
         agent = request["agents"][action["agent"]]
         text = prompt(root, action, agent, payload if "input" in request or not task else task)
+        if task and "input" in request and request.get("ask_fields"):
+            issue = beads.show(task["id"])
+            decisions = list(beads.root_questions(issue))
+            if decisions:
+                text += "\nRelated questions (context only, verify targets): " + json.dumps(decisions, ensure_ascii=False)
         # Keep repository instructions out of the routing decision.
         cwd = SYSTEM if action["agent"] in READ_ONLY else Path(request["cwd"])
         writable = []
@@ -223,6 +262,7 @@ def execute(folder, request):
                     runner_mask = 0o022
             text += "\nPrepared workspace: " + json.dumps(info, ensure_ascii=False)
         contract = schema(file(root, request["output"]))
+        bind_references(contract, action.get("references", {}), info)
         for field in request.get("ask_fields", []):
             properties = contract.get("properties", {})
             if field not in properties:
@@ -390,6 +430,7 @@ def run(folder):
     try:
         with scratch.workspace(Path(request["state_db"]).parent, worker=True):
             result = execute(folder, request)
+        clean_choices(result, request.get("ask_fields", []))
         record = {"result": check(Path(request["root"]), request["output"], result)}
     except authentication.Required as exc:
         record = error("authentication_error", exc)

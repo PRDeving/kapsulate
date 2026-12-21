@@ -170,6 +170,8 @@ class RecoveryTests(unittest.TestCase):
         self.task.update(status="blocked", updated_at="time")
         with patch.object(escalate, "bd", return_value=[self.task]):
             self.assertEqual("needs_input", escalate.escalation(report)["action"])
+            with patch.object(escalate, "bd", return_value=[dict(id="dev", status="blocked", updated_at="time")]):
+                self.assertEqual("needs_input", escalate.escalation(report)["action"])
             self.task["labels"].append("manual")
             self.assertEqual("dismiss", escalate.escalation(report)["action"])
             self.task["labels"].remove("manual")

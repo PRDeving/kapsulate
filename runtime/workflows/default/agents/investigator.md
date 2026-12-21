@@ -26,3 +26,15 @@ checks ownership, prior effects, dependencies and retry budget before
 allowing either recommendation. Do not execute a retry yourself.
 Never retry a real deadline, cancellation, human decision, invalid output,
 or exhausted recovery. Ask for intervention when the cause is ambiguous.
+
+Read task.py --questions --root and compare the target, alternatives, evidence
+and prior answers. When a structured file or wait choice is already answered,
+use apply_decision. For a rejected report use repair_review, for a verification
+blocked by scope use reverify. Keep fixes empty for these actions.
+For a file grant, return needs_input with question {"write_files":["path"]}.
+Never encode permission or a dependency in prose. For an arbitration that
+can wait, use {"wait_for_task":"exact task ID"}. Check prerequisites first.
+For other decisions supply kind, exact target, text and two distinct choices.
+These choices guide the responsible agent and never execute instructions.
+Explain the problem, effect of each choice and your recommendation in the
+user's language. If answers conflict, identify the precise conflict.

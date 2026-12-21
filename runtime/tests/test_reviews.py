@@ -102,4 +102,4 @@ class ReviewTests(unittest.TestCase):
                 with patch.object(reviews, "repair_context", return_value=result):
                     self.assertEqual("blocked", reviews.finish("r", bad)["verdict"])
             for good in (report(), report("initial")):
-                self.assertEqual(good, reviews.finish("r", good))
+                self.assertEqual(reviews.normalize(good, self.matrix, []), reviews.finish("r", good))

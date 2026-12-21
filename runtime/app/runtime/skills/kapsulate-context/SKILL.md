@@ -23,7 +23,11 @@ python3 /opt/kapsulate/app/runtime/skills/kapsulate-context/scripts/history.py -
 | Latest completed agent result | `results.py --agent NAME --latest` |
 | Field from a hook's latest result | `results.py --hook NAME --latest --field FIELD` |
 
-Before asking, run `task.py --questions` and `dependencies.py`. Check the
+Before asking, run `task.py --questions --root` and `dependencies.py`.
+The root query includes other repositories, sibling units and investigations.
+Use that history for context only. Check `task.py --questions` for local scope.
+If answers conflict or the target changed, explain the precise difference and
+request clarification. Never treat a free-text answer as an executable grant. Check the
 decision, target, constraints and options even when the wording differs.
 Use an applicable answer already given. For the same unresolved decision,
 copy the existing question text and options exactly into your question

@@ -156,6 +156,14 @@ is `{}`. Each subsequent step receives the previous validated object. A failure
 stops the pipeline. The final result drives `outcomes`.
 
 `context` includes `run_id` and `hook` plus `task` and `event` for workflows.
+An agent immediately following a trusted script can declare `references`
+such as `{findings.ticket: finding_tickets}`. The runner receives a list of
+permitted IDs from the prepared rows. The final script must still validate
+references against current state. With `reuse_from: proposal`, the worker
+uses a prepared `proposal` field when present and checks it against the agent
+output schema. The agent runs when the field is absent. Only supply results
+derived from verified state. Never forward unchecked task data as a decision.
+
 Scripts also receive top-level `task`, `event` and `run_id`. Parallel branches
 share input and return results keyed by branch name.
 

@@ -13,6 +13,8 @@
     "question"
   ],
   "properties": {
+    "replayed_from": {"type": "string"},
+    "normalization": {"type": "array", "items": {"type": "object"}},
     "repo": {
       "type": "string",
       "pattern": "^(?:\\.|(?!\\.\\.?(/|$))[^/\\s]+(?:/(?!\\.\\.?(/|$))[^/\\s]+)*)$"
@@ -50,7 +52,8 @@
       "type": "array",
       "items": {
         "type": "object", "additionalProperties": false,
-        "required": ["case_id", "category", "detail", "ticket", "severity", "resolution", "justification"],
+        "anyOf": [{"required": ["origin"]}, {"required": ["category"]}],
+        "required": ["case_id", "detail", "ticket", "severity", "resolution", "justification"],
         "properties": {
           "case_id": {"anyOf": [
             {"type": "string", "pattern": "\\S"},
@@ -61,6 +64,9 @@
           "severity": {"type": "string", "enum": ["major", "critical", "minor"]},
           "resolution": {"type": "string", "pattern": "\\S"},
           "justification": {"type": "string", "pattern": "\\S"},
+          "origin": {"enum": ["preexisting", "regression", "unknown"]},
+          "discovery": {"enum": ["new", "known"]},
+          "disposition": {"enum": ["open", "unresolved", "reopened"]},
           "category": {"type": "string", "enum": ["initial", "unresolved", "reopened", "regression", "missed"]},
           "detail": {"type": "string", "pattern": "\\S"}
         }
@@ -72,6 +78,7 @@
     },
     "question": {
       "anyOf": [
+        {"type": "object", "additionalProperties": false, "required": ["text", "options", "decision_key", "write_files", "decision"], "properties": {"decision": {"type": "object"}, "write_files": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "\\S"}}, "text": {"type": "string", "pattern": "\\S"}, "options": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "string", "maxLength": 80}}, "decision_key": {"type": "string", "pattern": "^files:[0-9a-f]{64}$"}}},
         {
           "type": "object", "additionalProperties": false, "required": ["text", "options"],
           "properties": {
