@@ -4,10 +4,11 @@
 </h1>
 
 <p align="center">
-  <strong>Send a prompt. Close your terminal. Come back to a draft pull request.</strong>
+  <strong>Self-hosted infrastructure for autonomous AI agents</strong>
 </p>
 
 <p align="center">
+  <a href="#features">Features</a> ·
   <a href="#quickstart">Quickstart</a> ·
   <a href="#customize-your-runtime">Customize</a> ·
   <a href="docs/security.md">Security</a> ·
@@ -15,33 +16,34 @@
   <a href="https://github.com/PRDeving/kapsulate/releases">Releases</a>
 </p>
 
-Kapsulate is a self-hosted runtime for autonomous coding agents. Each **node**
-is an isolated Linux VM that keeps working after you disconnect.
+Run agents in isolated Linux VMs on your own hardware. Define what they
+watch for, how they work together and when to ask for your input.
+Kapsulate can run the entire workflow unattended, even after you disconnect.
 
-```bash
-kapsulate node send UUID \
-  "Add CSV export for orders"
-```
+## Features
 
-![The default workflow plans the work, develops and reviews each change, then verifies it. Requested changes go back to development before publication.](assets/workflow.svg)
-
-The [default workflow](runtime/docs/default-workflow.md#lifecycle-of-an-initiative)
-breaks your request into tasks. Agents write the code, review it and fix issues.
-With [GitHub configured](runtime/docs/operations.md#github-and-publishing), it
-opens draft pull requests after verification. You [answer questions](runtime/docs/default-workflow.md#questions-and-investigations)
-as needed and decide what to merge.
+- **[Isolated nodes](docs/security.md#what-can-a-task-reach)** · Each VM has a private disk. You control file sharing and internet access.
+- **[Custom workflows](runtime/docs/workflow.md#processing-pipelines)** · Run agents and scripts in sequence or in parallel, with checks between steps.
+- **[Configurable agents](runtime/docs/workflow.md#agents-skills-and-limits)** · Give each Codex or Claude Code agent its own model, prompt, skills and limits.
+- **[Scheduled monitors](runtime/docs/workflow.md#monitors)** · Turn failed builds or blocked work into tasks and alerts automatically.
+- **[Automatic sleep and wake](kapsulate-cli/README.md#idle-shutdown)** · Idle nodes release CPU and RAM, then wake for new work or scheduled checks.
+- **[Centralized management](kapsulated/byod.md)** · Use the optional Kapsulate Cloud dashboard to manage nodes and track tasks across hosts.
 
 ## Customize your runtime
 
-Edit a node's YAML files or [send a configuration prompt](runtime/docs/runtime.md#active-configuration).
+Use the [local CLI](kapsulate-cli/README.md) to configure each node in
+[plain English](runtime/docs/runtime.md#active-configuration) or edit its [YAML files](runtime/docs/workflow.md) directly.
 
-> Check CI every hour and open a task for each new failure.
+```bash
+kapsulate node send UUID \
+  "Check CI every hour. For each new failure on main, create a task to fix it."
+```
 
-| Configure | What you control |
-| --- | --- |
-| [Workflows](runtime/docs/workflow.md#processing-pipelines) | Steps, scripts, parallel execution and required checks |
-| [Monitors](runtime/docs/workflow.md#monitors) | Scheduled checks, notifications and automatic task creation |
-| [Agents](runtime/docs/workflow.md#agents-skills-and-limits) | Codex or Claude Code, model, prompt, skills and limits per role |
+With [GitHub configured](runtime/docs/operations.md#github-and-publishing),
+the [default coding workflow](runtime/docs/default-workflow.md#lifecycle-of-an-initiative)
+can investigate each failure, test a fix and open a draft pull request.
+
+![The default workflow plans the work, develops and reviews each change, then verifies it. Requested changes go back to development before publication.](assets/workflow.svg)
 
 ## Quickstart
 
