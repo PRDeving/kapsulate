@@ -7,6 +7,11 @@ def inventory(children):
             for c in children if "role:finding" in c.get("labels", [])]
 
 
+def affected_cases(item):
+    value = item["case_id"]
+    return value if isinstance(value, list) else [value]
+
+
 def signature(case, detail):
     return case, " ".join(detail.casefold().split())
 
@@ -16,7 +21,7 @@ def reconcile(report, tickets):
     known = {t["id"]: t for t in tickets}
     pending = {key for key, t in known.items() if t["status"] != "closed"}
     accounted = set()
-    signatures = {signature(t["case_id"], t["detail"]) for t in tickets}
+    signatures = {signature(case, t["detail"]) for t in tickets for case in affected_cases(t)}
     for item in report["resolved"]:
         ref = item["ticket"]
         check(ref in pending and ref not in accounted, "Unknown or duplicate resolution " + ref)
@@ -25,14 +30,15 @@ def reconcile(report, tickets):
         ref = item["ticket"]
         category = item["category"]
         if category in ("unresolved", "reopened"):
-            check(ref in known and ref not in accounted and known[ref]["case_id"] == item["case_id"],
+            check(ref in known and ref not in accounted
+                  and set(affected_cases(known[ref])).intersection(affected_cases(item)),
                   "Use one existing ticket for the same defect and case")
             check((ref in pending) == (category == "unresolved"), "Finding status mismatch")
             accounted.add(ref)
         else:
-            key = signature(item["case_id"], item["detail"])
-            check(ref is None and key not in signatures, "Duplicate finding or unexpected reference")
-            signatures.add(key)
+            keys = {signature(case, item["detail"]) for case in affected_cases(item)}
+            check(ref is None and keys.isdisjoint(signatures), "Duplicate finding or unexpected reference")
+            signatures.update(keys)
     check(pending <= accounted, "Missing dispositions for " + ", ".join(sorted(pending - accounted)))
 
 
@@ -41,7 +47,7 @@ def record(tickets, origin, commit, number, index, item):
                 case_id=item["case_id"], detail=item["detail"], severity=item["severity"],
                 resolution=item["resolution"], category=item["category"], justification=item["justification"])
     return tickets.add(f"finding-{origin}-{index}", "role:finding",
-                       f"Finding · {item['case_id']} · {item['detail'].splitlines()[0][:100]}", data,
+                       f"Finding · {', '.join(affected_cases(item))} · {item['detail'].splitlines()[0][:100]}", data,
                        brief=(f"{item['detail']}\n\n{item['justification']}\n{origin} @ {commit}",
                               [item["resolution"]]))
 

@@ -5,9 +5,14 @@ import sys
 
 from initiative import bd
 from reviews import context
+import write_scope
 
 
 def finish(task, result):
+    question = result.get("question")
+    if result["status"] == "needs_input" and isinstance(question, dict) and "write_files" in question:
+        meta = bd("show", task)[0]["metadata"]
+        return dict(result, question=write_scope.request(task, meta, question["write_files"]))
     if result["status"] != "implemented":
         return result
     meta = bd("show", task)[0]["metadata"]

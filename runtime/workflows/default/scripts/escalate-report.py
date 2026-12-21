@@ -10,15 +10,14 @@ def escalation(ticket):
     info = ticket.get("metadata") or {}
     target = info.get("blocked_task")
     origin = info.get("kapsulate_origin", {})
-    skip = dict(action="dismiss", summary="No unresolved technical failure.", fixes=[], question=None)
+    skip = dict(action="dismiss", summary="No current automatic block.", fixes=[], question=None)
     if (not target or origin.get("scope", {}).get("monitor") != "blocked-tasks"
             or origin.get("key") != target + ":" + info.get("checksum", "")
             or ticket.get("assignee") or ticket["status"] != "blocked"):
         return skip
     source = bd("show", target)[0]
     if (source["status"] != "blocked" or source.get("updated_at") != info.get("blocked_at")
-            or "manual" in source["labels"] or not any("execution-failed" in row["labels"]
-                                                       for row in (ticket, source))):
+            or "manual" in source["labels"]):
         return skip
     return dict(action="needs_input", fixes=[],
                 summary=f"Work stopped on “{source.get('title') or target}”. "

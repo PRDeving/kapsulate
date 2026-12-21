@@ -129,6 +129,12 @@ another operation. Answer in the dashboard or with
 Every hour `blocked-tasks` checks explicit blocks, excluding manual,
 authentication and unblock tasks. A checksum identifies the blocking state.
 Closing an investigation does not schedule another for an unchanged block.
+The resolver can return an invalid report to the same reviewer or retry
+verification after checking the exact delivery and approved files. A
+revision guard and a repair marker prevent repeated launches. If the
+investigation itself remains blocked, the workflow asks for guidance on
+the current block, including when a check completed with a negative result.
+Stale reports and manual interventions are excluded.
 For a rejected final review, the investigator groups the fixes into one
 correction on the original unit. The workflow schedules the replacement
 round before closing the failed verification. The latest approval is still
@@ -226,12 +232,23 @@ The planner declares literal repository-relative files or directories in
 `write_paths`. An empty or omitted scope waits for all prior writers.
 Overlapping scopes and explicit dependencies retain their ordering.
 
+For extra files the developer returns `needs_input` with a question such
+as `{"write_files":["tests/fixture.py"]}`. The workflow generates the
+choices and binds the exact filenames to the request, repository and unit.
+Only the explicit allow choice grants access. The workflow checks ownership
+under the integration lock and rejects overlap with concurrent units.
+Ordered successors can still use the same files. The unit records the
+question ID for each file in `file_grants`. Subsequent rounds, recovery,
+verification and combined validation see the exact `approved_files`
+alongside the original plan. A file grant never includes its siblings.
+
 ### What happens after the first review
 
 | Result on `kapsulate-105` | Consequence |
 | --- | --- |
 | `approved` | Review closes. Ticket 106 verifies the run, SHA and tree before 103 closes and 108 becomes eligible. |
 | `changes_requested` | Review completes with findings. Ticket 106 returns `corrections` and creates a second round under 103. |
+| `repair` | The validator returns an incomplete report to the same review ticket once. The reviewer receives the invalid report and the validation error in `review_repair`. |
 | `needs_input` | A question blocks the unassigned review until answered. |
 | `blocked` | The investigation monitor can pick up the blocked review. |
 | Invalid JSON | `invalid_output` blocks a still-owned ticket with `execution-failed`. Check logs and side effects before retrying. |
@@ -544,6 +561,8 @@ hooks:
         transition: {status: closed, unassign: true}
       - when: {verdict: changes_requested}
         transition: {status: closed, unassign: true}
+      - when: {verdict: repair}
+        transition: {status: open, unassign: true}
       - when: {verdict: needs_input}
         ask: {from: question}
       - when: {verdict: blocked}
@@ -757,6 +776,10 @@ a full SHA and at least one entry in `tests`. The reviewer uses `delivery_run`
 and `delivery_task` with `execution.py RUN_ID --task DEVELOPMENT_ID`. The
 [review contract](../workflows/default/schemas/review.json) requires the
 reviewed run and at least one finding for `changes_requested`.
+A single defect can cover several failed cases using a list in `case_id`.
+Every failed case needs coverage and passing cases must stay out of findings.
+The validator rejects a second incomplete report. A stale delivery or
+changed commit blocks immediately.
 
 Verification checks delivery, review, repository, branches, SHA, HEAD and
 working tree cleanliness. Project tests run through agents and repository CI.

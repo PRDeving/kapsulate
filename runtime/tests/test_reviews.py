@@ -73,7 +73,19 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 reviews.validate(value, self.matrix, history)
 
-    def test_invalid_coverage_blocks_before_approval_or_new_round(self):
+    def test_one_defect_can_cover_multiple_failed_cases_but_never_a_pass(self):
+        value = report("initial")
+        value["findings"][0]["case_id"] = ["C1", "C2"]
+        worker.check(FLOW, "schemas/review.json", value)
+        with self.assertRaisesRegex(ValueError, "non-failed"):
+            reviews.validate(value, self.matrix, [])
+        value["assessments"][1]["outcome"] = "failed"
+        reviews.validate(value, self.matrix, [])
+        value["findings"][0]["case_id"] = ["C1", "C1"]
+        with self.assertRaises(worker.ValidationError):
+            worker.check(FLOW, "schemas/review.json", value)
+
+    def test_invalid_coverage_returns_once_for_repair_but_mismatched_delivery_blocks(self):
         a, b = report()["assessments"]
         delivery = dict(run_id="run", result=dict(source_commit="a"*40))
         meta = dict(unit="u", round=1, repo=".", development="d")
@@ -85,6 +97,9 @@ class ReviewTests(unittest.TestCase):
                     dict(report("initial"), assessments=[dict(a, outcome="failed")])]:
                 result = reviews.finish("r", bad)
                 worker.check(FLOW, "schemas/review.json", result)
-                self.assertEqual("blocked", result["verdict"])
+                mismatch = bad["reviewed_run"] != "run" or bad["reviewed_commit"] != "a"*40
+                self.assertEqual("blocked" if mismatch else "repair", result["verdict"])
+                with patch.object(reviews, "repair_context", return_value=result):
+                    self.assertEqual("blocked", reviews.finish("r", bad)["verdict"])
             for good in (report(), report("initial")):
                 self.assertEqual(good, reviews.finish("r", good))

@@ -5,6 +5,7 @@ import sys
 
 import arbitrate
 import findings
+import write_scope
 from initiative import approved, bd, check, records
 from integration import integrate
 from tickets import Children
@@ -17,6 +18,7 @@ def verify(task):
     meta = bd("show", task)[0]["metadata"]
     report = records(meta["review"])["review"]["result"]
     try:
+        meta = write_scope.effective(meta)
         check(report["verdict"] == ("approved" if valid else "changes_requested")
               and report["reviewed_commit"] == commit, "Review is stale or incomplete")
         batch = findings.apply(Children(meta["unit"]), meta, report) if "resolved" in report else []

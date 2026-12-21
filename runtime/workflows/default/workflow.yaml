@@ -291,6 +291,8 @@ hooks:
         transition: {status: closed, unassign: true}
       - when: {verdict: changes_requested}
         transition: {status: closed, unassign: true}
+      - when: {verdict: repair}
+        transition: {status: open, unassign: true}
       - when: {verdict: needs_input}
         ask: {from: question}
       - when: {verdict: blocked}

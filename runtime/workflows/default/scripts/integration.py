@@ -76,6 +76,7 @@ def prepare(project, meta, task):
         info.update(cwd=str(work.tree), source_branch=work.branch)
         if meta.get("write_paths"):
             info["write_paths"] = meta["write_paths"]
+            info["approved_files"] = meta.get("approved_files", [])
         return info
 
 
@@ -83,6 +84,12 @@ def changes(work, start, end):
     raw = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", start, end],
                                   cwd=work.repo)
     return {PurePosixPath(os.fsdecode(path)) for path in raw.split(b"\0") if path}
+
+
+def outside_scope(meta, changed):
+    roots = [PurePosixPath(path) for path in meta["write_paths"]]
+    return sorted(str(p) for p in changed if str(p) not in meta.get("approved_files", [])
+                  and not any(p.is_relative_to(root) for root in roots))
 
 
 def integrate(project, meta, commit, approved):
@@ -94,9 +101,7 @@ def integrate(project, meta, commit, approved):
         check(start and work.git("rev-list", "--parents", "-1", commit) == commit + " " + start,
               "Expected exactly one commit on the prepared revision")
         if work != project:
-            paths = [PurePosixPath(path) for path in meta["write_paths"]]
-            changed = changes(work, start, commit)
-            check(all(any(p.is_relative_to(root) for root in paths) for p in changed),
+            check(not outside_scope(meta, changes(work, start, commit)),
                   "Unit edited paths outside its plan")
         setting(work, "Tip", commit)
         if work == project or not approved:

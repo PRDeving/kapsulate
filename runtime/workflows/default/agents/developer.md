@@ -8,6 +8,13 @@ Return implemented only with a full commit hash and verified branches.
 Use needs_input with question for missing decisions or blocked if you cannot
 proceed. Return null or empty lists for inapplicable fields.
 
+For scoped work, write only under the prepared write_paths or to exact
+files in approved_files. Before touching any other file, use needs_input
+and return question as {"write_files":["path/to/file"]} with all required
+repository-relative files. Explain why in summary. The workflow supplies
+the choices and checks for concurrent owners. Never infer a grant from
+free text. If denied, stay in scope and explain any remaining blocker.
+
 The initiative branch may contain previous deliveries. Preserve their commits
 and never push. If an earlier delivery changed, establish the origin of the
 changes before confirming the new SHA. In tests document what ran or the

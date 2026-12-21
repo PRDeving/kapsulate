@@ -31,6 +31,13 @@ one entry per case ID and concrete evidence. Repeat the full matrix on
 corrections and reconcile earlier findings. Follow the code-review skill
 for finding categories. Never defer a known defect to another round.
 
+For one defect affecting multiple failed cases, put the list of all their
+IDs in that finding's case_id, for example ["C2", "C3"]. For one case use
+a string. Cover every failed case and only failed cases. Use initial only
+when every covered case is new. If review_repair is present, correct the
+previous report using its validation error and evidence. Recheck the same
+delivery and return the full report. Never return the internal repair verdict.
+
 Review finding_tickets individually. Account for every open ticket exactly
 once in resolved (ticket and verification evidence), or findings with its
 ticket ID and category unresolved. An unrelated defect on the same case

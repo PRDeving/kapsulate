@@ -3,12 +3,16 @@ import json
 import sys
 
 from integration import prepare
-from reviews import context
+from reviews import context, repair_context
 from initiative import Project, bd, check, records
+import write_scope
 
 data = json.load(sys.stdin)
 task = data["task"]["id"]
-meta = bd("show", task)[0]["metadata"]
+ticket = bd("show", task)[0]
+if "development" not in ticket["metadata"]:
+    write_scope.apply_answer(ticket)
+meta = write_scope.effective(ticket["metadata"])
 if data.get("resume"):
     from interruption import workspace_state
     check(workspace_state(task, meta) == data["resume"], "Workspace changed after recovery check")
@@ -34,4 +38,7 @@ if sources:
 if "development" in meta:
     info["delivery_task"] = meta["development"]
     info["delivery_run"] = records(meta["development"])["develop"]["run_id"]
+    previous = repair_context(task)
+    if previous:
+        info["review_repair"] = previous
 print(json.dumps(info))

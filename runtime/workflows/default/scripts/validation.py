@@ -38,6 +38,7 @@ def context(task):
         tip = proof.get("integrated_commit", proof["source_commit"])
         projects[name].git("merge-base", "--is-ancestor", tip, repos[name]["commit"])
         scope.append(dict(id=key, prerequisites=info.get("prerequisites", []), title=unit["title"], repo=name, write_paths=info.get("write_paths", []),
+                          approved_files=sorted(info.get("file_grants", {})),
                           provides=info.get("provides_contracts", []), requires=info.get("requires_contracts", [])))
     trees = list(repos.values())
     return dict(initiative=root, cwd=trees[0]["cwd"], writable_dirs=[r["cwd"] for r in trees[1:]],

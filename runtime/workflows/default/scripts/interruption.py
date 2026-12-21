@@ -9,9 +9,10 @@ from pathlib import PurePosixPath
 
 from initiative import Project, bd, check, records
 from integration import changes, locked, setting, workspace
+import write_scope
 
 
-def files(work, roots):
+def files(work, roots, approved_files=()):
     def git(*args):
         return subprocess.check_output(["git", "--no-optional-locks", *args], cwd=work.tree)
 
@@ -23,7 +24,7 @@ def files(work, roots):
     paths = sorted(os.fsdecode(path) for path in names if path)
     for name in paths:
         path = work.tree / name
-        check(any(PurePosixPath(name).is_relative_to(root) for root in roots)
+        check((name in approved_files or any(PurePosixPath(name).is_relative_to(root) for root in roots))
               and path.resolve() == path and (not path.exists() or path.is_file()),
               "Work outside the prepared scope")
         digest.update(os.fsencode(name) + b"\0")
@@ -39,7 +40,8 @@ def workspace_state(task, meta):
     with locked(project):
         work = workspace(project, meta)
         head = work.verify()
-        paths, fingerprint = files(work, meta.get("write_paths", []))
+        approved_files = meta.get("approved_files", [])
+        paths, fingerprint = files(work, meta.get("write_paths", []), approved_files)
         if "development" in meta:
             proof = records(meta["development"])["develop"]
             check(not paths and proof["result"]["source_commit"] == head
@@ -52,7 +54,8 @@ def workspace_state(task, meta):
             check(not paths and work.git("rev-list", "--parents", "-1", head) == head + " " + start,
                   "Unexpected commits or edits on delivery")
             roots = meta.get("write_paths", [])
-            check(roots and all(any(p.is_relative_to(r) for r in roots) for p in changes(work, start, head)),
+            check(roots and all(str(p) in approved_files or any(p.is_relative_to(r) for r in roots)
+                                for p in changes(work, start, head)),
                   "Unattributed commit")
             mode = "committed"
         return dict(mode=mode, start=start, head=head, paths=paths, fingerprint=fingerprint)
@@ -66,7 +69,7 @@ def decide(task, data):
 
     if phase in ("develop", "review"):
         ticket = bd("show", task)[0]
-        meta = ticket["metadata"]
+        meta = write_scope.effective(ticket["metadata"])
         check(ticket["parent"] == meta["unit"], "Unexpected unit")
         if not stages and phase == "develop" and not data["workspace_started"]:
             work = workspace(Project(meta["initiative"], meta["repo"]), meta)
@@ -76,7 +79,8 @@ def decide(task, data):
         if stages:
             work = workspace(Project(meta["initiative"], meta["repo"]), meta)
             check(stages[0]["cwd"] == str(work.tree) and stages[0]["source_branch"] == work.branch
-                  and stages[0].get("write_paths") == meta.get("write_paths"), "Workspace changed")
+                  and stages[0].get("write_paths") == meta.get("write_paths")
+                  and stages[0].get("approved_files", []) == meta.get("approved_files", []), "Workspace changed")
             if phase == "review":
                 check(stages[0]["delivery_run"] == state["delivery"], "Review no longer matches delivery")
         if state["mode"] in ("partial", "committed"):

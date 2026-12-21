@@ -119,6 +119,11 @@ elif agent == "planner":
     matrix = [dict(inventory_id="file", criterion=1, scenario="Delivery", expected="File exists", check="test -s result")]
     result = dict(title="Write result", repo=".", summary="Create the result file", action="implement", question=None,
                   exclusions=[], acceptance_criteria=["has file"], acceptance_matrix=matrix, subtasks=[])
+    if (Path.home() / "scope").exists():
+        result.update(action="split", acceptance_matrix=[], subtasks=[
+            dict(key=k, repo=".", title=k, description="Scope " + k, acceptance_criteria=["Check " + k],
+                 dependency_reasons=[], acceptance_matrix=matrix, write_paths=[k], provides_contracts=[],
+                 requires_contracts=[], depends_on=[]) for k in ("first", "other")])
     if (Path.home() / "audit").exists():
         units = [dict(key=k, repo=".", title=k, description="Scope " + k, acceptance_criteria=["Check " + k],
                       dependency_reasons=[], acceptance_matrix=matrix, write_paths=[], provides_contracts=[],
@@ -163,13 +168,27 @@ elif agent == "developer":
     branch = git("branch", "--show-current")
     tree = Path.cwd()
     assert tree.parent == Path.home() / "worktrees" / branch.split("/")[1]
-    assert branch.startswith("initiative/")
-    (tree/"result").write_text(task if any((Path.home() / m).exists() for m in ("split", "arbitrate")) else "ok")
+    filename = "result"
+    if (Path.home() / "scope").exists():
+        assert branch.startswith("unit/")
+        if prepared["write_paths"] == ["other"]:
+            filename = "other"
+        elif not prepared["approved_files"]:
+            result = dict(repo=".", summary="One more file is needed.", status="needs_input",
+                          question=dict(write_files=["result"]), evidence=[], source_branch=None,
+                          target_branch=None, source_commit=None, tests=[])
+            Path(sys.argv[sys.argv.index("--output-last-message")+1]).write_text(json.dumps(result))
+            sys.exit(0)
+        else:
+            assert prepared["approved_files"] == ["result"]
+    else:
+        assert branch.startswith("initiative/")
+    (tree/filename).write_text(task if any((Path.home() / m).exists() for m in ("split", "arbitrate")) else "ok")
     if "Write fixed" in prompt:
         assert not (Path.home() / "pr.json").exists()
         assert not git("ls-remote", "origin", "refs/heads/" + branch)
         (tree/"result").write_text("fixed")
-    git("-C", str(tree), "add", "result")
+    git("-C", str(tree), "add", filename)
     git("-C", str(tree), "commit", "-m", "Development")
     result = dict(repo=".", summary="Development", status="implemented", question=None,
                   evidence=[dict(id=i, result="OK") for i in ids], source_branch=branch, target_branch="main", source_commit=git("rev-parse",branch),tests=["ok"])
@@ -191,6 +210,12 @@ else:
                             if f["status"] != "closed"],
                   verdict="approved", findings=[], question=None)
     assert len(prepared["review_history"]) == row["metadata"]["round"] - 1
+    if (Path.home() / "scope").exists() and prepared["write_paths"] == ["first"]:
+        assert prepared["approved_files"] == ["result"]
+        if "review_repair" not in prepared:
+            result["assessments"] = []
+        else:
+            assert prepared["review_repair"]["reviewed_commit"] == result["reviewed_commit"]
     if (Path.home() / "arbitrate").exists() and row["metadata"]["round"] == 2:
         ref = result.pop("resolved")[0]["ticket"]
         result["assessments"][0]["outcome"] = "failed"
@@ -563,6 +588,21 @@ exit 1
         self.assertEqual(1, len(units["b"]["acceptance_matrix"]))
         hooks = [r["hook"] for r in self.cli("runs")]
         self.assertEqual((2, 2, 1), tuple(hooks.count(h) for h in ("plan", "assess", "judge-plan")))
+
+    def test_scoped_delivery_repairs_review_on_the_same_commit(self):
+        (self.root / "home/scope").touch()
+        task = self.call("bd", "create", "--type", "task", "--title", "Scoped delivery", "--silent")
+        question, = self.wait_for(lambda: json.loads(self.call("bd", "list", "--type", "question", "--json")))
+        self.assertIn("result", question["description"])
+        self.call("bd", "close", question["id"], "--reason", "Allow these files for this unit")
+        self.assertEqual(len(self.check_pulls()["reported_tasks"]), 1)
+        self.wait_for(lambda: self.cli("explain", task)["task"]["status"] == "closed")
+        runs = self.cli("runs")
+        reviews = [r for r in runs if r["hook"] == "review"]
+        repair, = [r for r in reviews if r["result"]["verdict"] == "repair"]
+        approved, = [r for r in reviews if r["task"] == repair["task"] and r["result"]["verdict"] == "approved"]
+        self.assertEqual(repair["result"]["reviewed_commit"], approved["result"]["reviewed_commit"])
+        self.assertEqual(2, sum(r["hook"] == "develop" and r["result"]["status"] == "implemented" for r in runs))
 
     def test_question_and_split(self):
         (self.root / "home/split").touch()

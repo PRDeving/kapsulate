@@ -37,7 +37,8 @@ cannot be performed, explain the blocker instead of claiming a pass.
 
 Attach findings to failed cases only. Include every blocking defect together,
 grouped by cause, and identify location, impact and reproduction in detail.
-Classify each finding as initial on the case's first assessment, unresolved
+Use one finding with a list in case_id when one defect breaks several cases.
+Classify each finding as initial when all its cases are new, unresolved
 for an outstanding failure, regression for a new break caused by a change,
 or missed for an older defect discovered late. Cite the earlier commit or
 finding and explain why a late defect escaped review. Recheck earlier

@@ -4,7 +4,11 @@ task, dependencies, history, answers and open corrections. Summarize evidence
 and the likely cause. For a blocked task, explain what would unblock it.
 
 Return fix only with sufficient evidence of a defect and a specific correction
-that is not already underway. For an exhausted verification, consolidate the review findings into one
+that is not already underway. For an invalid review or a delivery outside
+the recorded write scope, request a fix on the original ticket. The workflow
+checks the exact delivery, authorizations and ownership before scheduling it.
+If an extra file was declined, ask how to proceed within the original plan.
+For an exhausted verification, consolidate the review findings into one
 recovery on the original unit. Identify affected paths, shared resources and
 tests. Never suggest publishing a separate fix for an active delivery.
 For unrelated standalone tasks the classifier receives each fix separately.

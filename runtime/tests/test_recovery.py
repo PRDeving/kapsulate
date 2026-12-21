@@ -163,13 +163,16 @@ class RecoveryTests(unittest.TestCase):
             execute.assert_called_once()
             self.assertEqual(execute.call_args.args[1]["input"], decision)
 
-    def test_exhausted_report_asks_only_while_the_same_technical_block_is_current(self):
+    def test_exhausted_report_asks_for_current_functional_and_technical_blocks(self):
         report = dict(id="report", status="blocked", labels=["unblock"],
                       metadata=dict(blocked_task="dev", checksum="hash", blocked_at="time",
                                     kapsulate_origin=dict(key="dev:hash", scope=dict(monitor="blocked-tasks"))))
         self.task.update(status="blocked", updated_at="time")
         with patch.object(escalate, "bd", return_value=[self.task]):
+            self.assertEqual("needs_input", escalate.escalation(report)["action"])
+            self.task["labels"].append("manual")
             self.assertEqual("dismiss", escalate.escalation(report)["action"])
+            self.task["labels"].remove("manual")
             report["labels"].append("execution-failed")
             question = escalate.escalation(report)
             self.assertEqual("needs_input", question["action"])

@@ -3,7 +3,7 @@
 import json
 import sys
 
-from findings import inventory, reconcile
+from findings import affected_cases, inventory, reconcile
 from initiative import bd, check, records
 
 
@@ -56,20 +56,30 @@ def validate(report, acceptance_matrix, review_history, finding_tickets=()):
     check(len(assessed) == len(expected) and {a["case_id"] for a in assessed} == expected,
           "Assess every case exactly once: " + ", ".join(sorted(expected)))
     failed = {a["case_id"] for a in assessed if a["outcome"] == "failed"}
-    check(failed == {f["case_id"] for f in report["findings"]},
-          "Each failed case needs a finding and only failed cases may have findings")
+    covered = {case for f in report["findings"] for case in affected_cases(f)}
+    check(failed == covered, f"Missing findings for {sorted(failed - covered)}. "
+          f"Findings on non-failed cases: {sorted(covered - failed)}")
     check(bool(failed) == (report["verdict"] == "changes_requested"),
           "Verdict contradicts the case assessments")
     prior = {a["case_id"]: a["outcome"] for h in review_history for a in h["assessments"]}
     for finding in report["findings"]:
-        case = finding["case_id"]
-        category = finding["category"]
-        check((category == "initial") == (case not in prior),
-              f"{case}: use initial only on first assessment")
+        ids = affected_cases(finding)
+        check(len(ids) == len(set(ids)) and ids, "Each affected case must appear once per defect")
+        check((finding["category"] == "initial") == all(case not in prior for case in ids),
+              f"{ids}: use initial only when all affected cases are new")
     reconcile(report, finding_tickets)
 
 
+def repair_context(task):
+    previous = records(task).get("review", {}).get("result", {})
+    if previous.get("verdict") == "repair" or (previous.get("verdict") == "blocked"
+            and previous.get("summary", "").startswith("Invalid review:")):
+        return previous
+
+
 def finish(task, report):
+    if report["verdict"] == "repair":
+        return dict(report, verdict="blocked", summary="Invalid reviewer verdict")
     if report["verdict"] in ("approved", "changes_requested"):
         try:
             meta = bd("show", task)[0]["metadata"]
@@ -77,10 +87,16 @@ def finish(task, report):
             check(report["repo"] == meta["repo"] and report["reviewed_run"] == delivery["run_id"]
                   and report["reviewed_commit"] == delivery["result"]["source_commit"],
                   "Review must match the delivered repository, run and commit")
-            validate(report, **context(meta))
+            prepared = context(meta)
         except ValueError as error:
-            # Keep the review open for intervention without spending a development round.
-            return dict(report, verdict="blocked", summary=f"Invalid review: {error}", question=None)
+            return dict(report, verdict="blocked", summary=f"Delivery mismatch: {error}", question=None)
+        try:
+            validate(report, **prepared)
+        except ValueError as error:
+            # Repair the report once on this delivery, without another development round.
+            if repair_context(task):
+                return dict(report, verdict="blocked", summary=f"Review repair exhausted: {error}", question=None)
+            return dict(report, verdict="repair", summary=f"Invalid review: {error}", question=None)
     return report
 
 

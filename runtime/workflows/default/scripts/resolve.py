@@ -4,7 +4,9 @@ import json
 import sys
 import subprocess
 
-from initiative import bd, check, command, records
+from initiative import Project, bd, check, command, records
+from integration import changes, locked, setting, workspace
+import write_scope
 from tickets import Children
 
 
@@ -35,6 +37,62 @@ def recommend(task, blocked, result):
                 question=f"How should we proceed with task {target}?")
 
 
+def check_delivery(blocked, proof, reviewing):
+    meta = write_scope.effective(blocked["metadata"])
+    check(blocked["parent"] == meta["unit"] and not blocked.get("assignee")
+          and not {"manual", "execution-failed"}.intersection(blocked["labels"]),
+          "Task requires manual recovery")
+    unit = bd("show", meta["unit"])[0]
+    check(unit["status"] == "open" and unit["parent"] == meta["initiative"], "Inactive unit")
+    dev = records(meta["development"])["develop"]
+    delivery = dev["result"]
+    sha = delivery["source_commit"]
+    review = proof if reviewing else records(meta["review"])["review"]["result"]
+    check(delivery["status"] == "implemented" and delivery["repo"] == meta["repo"] == review["repo"]
+          and review["reviewed_run"] == dev["run_id"] and review["reviewed_commit"] == sha,
+          "Stale delivery or review")
+    if not reviewing:
+        check(proof["source_commit"] == sha and review["verdict"] in ("approved", "changes_requested"),
+              "Unexpected verification evidence")
+    project = Project(meta["initiative"], meta["repo"])
+    with locked(project):
+        work = workspace(project, meta)
+        start = setting(work, "Start" + meta["development"].encode().hex())
+        check(work.branch == delivery["source_branch"] and work.verify() == sha and work.clean()
+              and start and work.git("rev-list", "--parents", "-1", sha) == sha + " " + start,
+              "Delivery changed since review")
+        if work != project:
+            from integration import outside_scope
+            return outside_scope(meta, changes(work, start, sha))
+    return []
+
+
+def repair(task, blocked, proof, reviewing):
+    """Requeue only the original review or verification, never manufacture approval."""
+    meta = blocked["metadata"]
+    target = blocked["id"]
+    if meta.get("repair_report"):
+        return dict(action="blocked", summary="This delivery already had a repair attempt.", fixes=[], question=None)
+    missing = check_delivery(blocked, proof, reviewing)
+    if missing:
+        question = write_scope.request(target, meta, missing)
+        question.pop("write_files")
+        answer = write_scope.answer(task, question)
+        if not answer:
+            return dict(action="needs_input", fixes=[], question=question,
+                        summary="The delivered change includes files outside the original plan. "
+                                "Allowing these files lets the same work go through review and verification. "
+                                "Keeping the original scope requires a different implementation.")
+        if answer.get("close_reason") != write_scope.OPTIONS[0]:
+            return dict(action="blocked", summary="The extra files were not approved.", fixes=[], question=None)
+        write_scope.grant(meta, missing, answer["id"])
+        check(not check_delivery(blocked, proof, reviewing), "File scope still incomplete")
+    command("bd", "update", target, "--if-revision", str(blocked["revision"]), "--if-status", "blocked",
+            "--if-assignee", "", "--status", "open", "--set-metadata", "repair_report=" + task["id"])
+    return dict(action="scheduled", correction=target, fixes=[], question=None,
+                summary="Rescheduled the original delivery check on " + target)
+
+
 def resolve(task, result):
     info = task.get("metadata") or {}
     target = info.get("blocked_task")
@@ -57,7 +115,17 @@ def resolve(task, result):
         return result
     # Failed tools, merge conflicts and exhausted recoveries need an explicit
     # intervention. Never publish these findings as unrelated new requests.
-    verification = records(target).get("verify", {}).get("result", {})
+    history = records(target)
+    verification = history.get("verify", {}).get("result", {})
+    review = history.get("review", {}).get("result", {})
+    reviewing = ("action:review" in blocked["labels"] and review.get("verdict") == "blocked"
+                 and review.get("summary", "").startswith("Invalid review:"))
+    if reviewing or ("action:verify" in blocked["labels"] and verification.get("status") == "blocked"
+                     and verification.get("reason") == "Unit edited paths outside its plan"):
+        try:
+            return repair(task, blocked, review if reviewing else verification, reviewing)
+        except ValueError as error:
+            return dict(action="blocked", summary=str(error), fixes=[], question=None)
     if ("action:verify" not in blocked["labels"] or meta.get("correction")
             or verification.get("status") != "blocked" or verification.get("reason")
             or records(meta["review"])["review"]["result"]["verdict"] != "changes_requested"):
